@@ -1,0 +1,14 @@
+{
+    "non_prod_rpc": "rpc-infura-2",
+    "rpc_urls": [
+        "rpc-infura",
+        "rpc-alchemy",
+        "rpc-quiknode",
+        "rpc-ankr",
+        "rpc-infura-fallback",
+        "rpc-alchemy-fallback",
+        "rpc-quiknode-fallback"
+    ],
+    "output_file": "tx_stats.csv",
+    "backfill_db": "block_cache.db"
+  }

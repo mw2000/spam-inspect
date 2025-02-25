@@ -169,3 +169,24 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+block_cache.db
+.vscode
+/myenv/
+/spam-inspect/bot_transactions/
+/spam-inspect/utils/__pycache__/
+/spam-inspect/analyzer/__pycache__/
+/spam-inspect/analyzer/classifier/__pycache__/
+/spam-inspect/stats/__pycache__/
+/spam-inspect/bots.csv
+/logs/*
+*.db-shm
+*.db-wal
+minimal_moving_averages.png
+block_stats.png
+config.json
+__pycache__/
+*.py[cod]
+*$py.class
+*.csv
+*.log
