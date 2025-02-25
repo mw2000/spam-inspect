@@ -10,6 +10,15 @@ logger = setup_logger('block_analyzer')
 
 class BlockAnalyzer:
     def __init__(self, config: Optional[Config] = None, save: bool = False, quiet: bool = False, do_not_store: bool = False):
+        """
+        Initialize the BlockAnalyzer.
+
+        Args:
+            config: Configuration object
+            save: Whether to save results
+            quiet: Whether to suppress output
+            do_not_store: Whether to not store the block in the database
+        """
         self.rpc_url = config['non_prod_rpc']
         self.config = config or Config()
         self.classifier = TransactionClassifier(threshold=4)
