@@ -148,15 +148,15 @@ def main():
     batch_parser = subparsers.add_parser('batch', help='Process and save a range of blocks concurrently. Optimized for speed.')
     batch_parser.add_argument('start_block', type=int, help='Start block number')
     batch_parser.add_argument('end_block', type=int, help='End block number')
-    batch_parser.add_argument('-s', '--save', action='store_true', help='Save bot transactions to CSV', default=True)
+    batch_parser.add_argument('-s', '--save', action='store_true', help='Save bot transactions to database', default=True)
     
     # Stats parser
     stats_parser = subparsers.add_parser('stats', help='Analyze and visualize transaction statistics for processed blocks')
     stats_parser.add_argument('start_block', type=int, help='Start block number for analysis')
     stats_parser.add_argument('end_block', type=int, help='End block number for analysis')
     stats_parser.add_argument('-w', '--window', type=int, help='Moving average window size (auto-calculated if not specified)')
-    stats_parser.add_argument('-f', '--file', type=str, default='data/tx_stats.csv', 
-                            help='Path to transaction data CSV file')
+    stats_parser.add_argument('-o', '--output', type=str, default='block_stats.png', 
+                            help='Path to output chart image file')
     
     # Ranges parser
     subparsers.add_parser('ranges', help='Show available block ranges in the database')
@@ -165,7 +165,7 @@ def main():
     for p in [block_parser, blocks_parser]:
         p.add_argument('-q', '--quiet', action='store_true', help='Suppress detailed output')
         p.add_argument('-v', '--verbose', action='store_true', help='Enable detailed output')
-        p.add_argument('-s', '--save', action='store_true', help='Save bot transactions to CSV')
+        p.add_argument('-s', '--save', action='store_true', help='Save bot transactions to database')
     
     args = parser.parse_args()
     
@@ -200,18 +200,14 @@ def main():
             return
         process_block_batch(args.start_block, args.end_block, config, args.save)
     elif args.command == 'stats':
-        if not args.file:
-            csv_path = os.path.join('data', config['output_file'])
-        else:
-            csv_path = args.file
-        
+        output_path = args.output
         window = args.window if args.window is not None else None
         
         analyze_stats(
-            csv_path=csv_path, 
             window=window,
             start_block=args.start_block, 
-            end_block=args.end_block
+            end_block=args.end_block,
+            output_path=output_path
         )
     elif args.command == 'ranges':
         from utils.block_ranges import print_block_ranges
