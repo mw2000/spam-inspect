@@ -58,6 +58,9 @@ class BlockAnalyzer:
     def _print_block_summary(self, analyses: List[AnalysisResult]):
         """
         Print a summary of block analysis statistics.
+
+        Args:
+            analyses: List of AnalysisResult objects
         """
         bot_count = sum(1 for analysis in analyses if analysis.is_spam)
         tx_groups_len = len(self.tx_groups)
@@ -123,6 +126,12 @@ class BlockAnalyzer:
         """
         Groups a flat list of traces (from trace_block) by their transaction hash.
         Only traces with a non-null transactionHash are included.
+
+        Args:
+            traces: List of Trace objects
+
+        Returns:
+            Dictionary containing the transaction hash as the key and a list of Trace objects as the value
         """
         tx_groups = {}
         for trace in traces:
@@ -136,6 +145,9 @@ class BlockAnalyzer:
     def _analyze_transactions(self) -> List[AnalysisResult]:
         """
         Analyze each transaction group and return a list of AnalysisResult objects.
+
+        Returns:
+            List of AnalysisResult objects containing the analysis results
         """
         results = []
         for tx_hash, traces in self.tx_groups.items():
@@ -148,15 +160,22 @@ class BlockAnalyzer:
 
 
     def _analyze_single_transaction(self, tx_hash: str, traces: List[Trace]) -> AnalysisResult:
+        """
+        Analyze a single transaction and return an AnalysisResult object.
+
+        Args:
+            tx_hash: Hash of the transaction
+            traces: List of traces for the transaction
+
+        Returns:
+            AnalysisResult object containing the analysis results
+        """
         ## Classify the transaction. Is it a bot or not?
         classification_result = self.classifier.classify_transaction(traces)
 
         ## Get the transaction receipt and gas used.
         tx_receipt = self._get_tx_receipt(tx_hash)
         gas_used = tx_receipt.gasUsed
-
-        ## Build the tx info if it's a bot.
-        tx_info = self._build_tx_info(tx_hash, traces, classification_result) if classification_result.is_spam else None
 
         ## Calculate the transaction fee.
         fee_details = self._get_tx_fee(tx_hash, gas_used)
@@ -172,19 +191,16 @@ class BlockAnalyzer:
             selector_counts=classification_result.counts,
         )
     
-    def _build_tx_info(self, tx_hash: str, traces: List[Trace], classification_result: ClassificationResult) -> dict:
-        return {
-            'hash': tx_hash,
-            'unknown_calls': self._get_unknown_calls(traces),
-            'classification': classification_result.is_spam,
-            'result': {
-                'counts': classification_result.counts,
-                'from_address': classification_result.from_address,
-                'to_address': classification_result.to_address
-            }
-        }
-    
     def _get_tx_receipt(self, tx_hash: str) -> Receipt:
+        """
+        Get the transaction receipt for a given transaction hash.
+
+        Args:
+            tx_hash: Hash of the transaction
+
+        Returns:
+            Receipt object containing the transaction data
+        """
         receipt = next((r for r in self.block_receipts if r.transactionHash == tx_hash), None)
         if not receipt:
             raise ValueError(f"Receipt not found for transaction {tx_hash}")
@@ -212,6 +228,12 @@ class BlockAnalyzer:
     def _process_trace(self, trace: Trace) -> Optional[CallInfo]:
         """
         Process a trace and return a list of unknown call information.
+
+        Args:
+            trace: Trace object to process
+
+        Returns:
+            List of CallInfo objects containing unknown call information
         """
         try:
             if not (trace.type == TraceType.call and
@@ -235,6 +257,9 @@ class BlockAnalyzer:
     def _is_unknown_selector(self, selector: str) -> bool:
         """
         Check if the selector is an unknown function selector.
+
+        Returns:
+            Boolean: True if the selector is an unknown function selector, False otherwise.
         """
         return (selector not in self.classifier.function_selectors and 
             selector not in self.classifier.other_selectors)
@@ -242,6 +267,13 @@ class BlockAnalyzer:
     def _is_duplicate_call(self, call_info: CallInfo, unknown_calls: List[CallInfo]) -> bool:
         """
         Check if the call is a duplicate of any existing unknown call.
+
+        Args:
+            call_info: CallInfo object to check
+            unknown_calls: List of existing unknown calls
+
+        Returns:
+            Boolean: True if the call is a duplicate, False otherwise.
         """
         return any(
             c.selector == call_info.selector and 
@@ -256,6 +288,13 @@ class BlockAnalyzer:
         L2 Fee = gas_used * gas_price
         L1 Fee = from receipt
         Total Fee = L1 Fee + L2 Fee
+
+        Args:
+            tx_hash: Hash of the transaction
+            gas_used: Gas used by the transaction
+
+        Returns:
+            TransactionFees object containing the transaction fees
         """
         tx = self._get_tx(tx_hash)
         tx_type = self._get_tx_type(tx)
@@ -281,33 +320,91 @@ class BlockAnalyzer:
             return self._create_legacy_tx_fees(tx, gas_price, gas_used, l1_fee)
 
     def _set_base_fee(self):
+        """
+        Set the base fee for the block, which is used in getting tx fees later
+        """
         if self.block_txs.baseFeePerGas is None:
             self.block_base_fee = 0
             
         self.block_base_fee = self.block_txs.baseFeePerGas
 
     def _get_tx(self, tx_hash: str) -> dict:
+        """
+        Get the transaction from the block.
+
+        Args:
+            tx_hash: Hash of the transaction
+
+        Returns:
+            Dictionary containing the transaction data
+        """
         tx = next((tx for tx in self.block_txs.transactions if tx['hash'] == tx_hash), None)
         if tx is None:
             raise ValueError(f"Transaction {tx_hash} not found in block")
         return tx
     
     def _get_tx_type(self, tx: dict) -> int:
+        """
+        Get the type of the transaction.
+
+        Args:
+            tx: Dictionary containing the transaction data
+
+        Returns:
+            Integer representing the transaction type
+        """
         return int(tx['type'], 16)
     
     def _create_zero_fees_tx_fees(self) -> TransactionFees:
+        """
+        Create a TransactionFees object with zero fees for when we have deposit txs.
+
+        Returns:
+            TransactionFees object with zero fees
+        """
         return TransactionFees(
             base_fee_paid=0,
             priority_fee_paid=0,
             l1_fee=0
         )
+    
     def _get_gas_price(self, tx: dict) -> int:
+        """
+        Get the gas price of the transaction.
+
+        Args:
+            tx: Dictionary containing the transaction data
+
+        Returns:
+            Integer representing the gas price
+        """
         return int(tx['gasPrice'], 16)
     
     def _get_l1_fee(self, receipt: Receipt) -> float:
+        """
+        Get the L1 fee of the transaction.
+
+        Args:
+            receipt: Receipt object containing the transaction data
+
+        Returns:
+            Float representing the L1 fee
+        """
         return float(receipt.l1Fee) / 1e18 if hasattr(receipt, 'l1Fee') else 0
     
     def _create_eip1559_tx_fees(self, tx: dict, gas_price: int, gas_used: int, l1_fee: float) -> TransactionFees:
+        """
+        Calculate the transaction fees for an EIP-1559 transaction.
+
+        Args:
+            tx: Dictionary containing the transaction data
+            gas_price: Integer representing the gas price
+            gas_used: Integer representing the gas used
+            l1_fee: Float representing the L1 fee
+
+        Returns:
+            TransactionFees object containing the transaction fees
+        """
         # Calculate the effective gas price:
         # This is the lesser of max_fee_per_gas or (base_fee + max_priority_fee)
         max_priority_fee_per_gas = int(tx['maxPriorityFeePerGas'], 16)
@@ -327,6 +424,18 @@ class BlockAnalyzer:
         )
 
     def _create_legacy_tx_fees(self, tx: dict, gas_price: int, gas_used: int, l1_fee: float) -> TransactionFees:
+        """
+        Calculate the transaction fees for a legacy transaction.
+
+        Args:
+            tx: Dictionary containing the transaction data
+            gas_price: Integer representing the gas price
+            gas_used: Integer representing the gas used
+            l1_fee: Float representing the L1 fee
+
+        Returns:
+            TransactionFees object containing the transaction fees
+        """
         return TransactionFees(
             base_fee_paid=0,
             priority_fee_paid=(gas_price * gas_used) / 1e18,
@@ -334,6 +443,14 @@ class BlockAnalyzer:
         )
     
     def _alert_on_unexpected_tx_type(self, tx_type: int, tx: dict):
+        """
+        Alert on unexpected transaction types. 
+        TO-DO: Remove this once we're confident in the types. Blob txs?
+
+        Args:
+            tx_type: Integer representing the transaction type
+            tx: Dictionary containing the transaction data
+        """
         if tx_type not in [0, 1, 2, 126]:
             logger.warning(f"\n⚠️ UNUSUAL TRANSACTION TYPE DETECTED ⚠️")
             logger.warning(f"Type: {tx_type}")
