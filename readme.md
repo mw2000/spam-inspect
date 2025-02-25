@@ -78,10 +78,20 @@ python run.py tx <tx_hash>
 - `-f, --file`: Path to transaction data CSV file
 
 ## Bot Identification
-** SECTION TO COME **
+
+`spam-inspect` identifies spam bots using the following criteria:
+
+1. **Function Selector Analysis**: The tool tracks [specific functions](/spam-inspect/analyzer/classifier/classifier.py) that are commonly called by spam bots. When a transaction repeatedly calls the same functions (especially liquidity pool inspection functions like `slot0`, `getReserves`, etc.) beyond a configurable threshold, it's flagged as potential spam.
+
+2. **Exclusion Criteria**: Transactions containing certain legitimate function calls (like `mint`, `transferFrom`, `rebalance`) are automatically excluded from being classified as spam, regardless of other activity. Notably, any transferFrom calls are excluded, so any transactions that are moving funds are not classified as spam.
+   
+3. **Threshold-Based Detection**: By default, if a transaction calls any monitored function more than 4 times without any legitimate function calls, it's classified as spam. This threshold is configurable.
+
+4. **Transaction Trace Analysis**: The tool analyzes the complete execution trace of each transaction, not just the initial call, allowing it to detect spam patterns even in complex transactions.
+
+The goal of this approach is to identify bots that repeatedly query DEX state without performing meaningful operations (e.g. anything that moves tokens).
 
 ## License
-
 MIT License
 
 ----

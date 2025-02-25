@@ -1,7 +1,3 @@
-## WRITE A SCRIPT THAT SUMMARIZES THE BOTS IN THE CSV
-## PULL FROM bot_transactions.csv and count the number of transactions per bot (using the to address)
-## THEN PRINT OUT THE BOTS AND THE NUMBER OF TRANSACTIONS IN DESCENDING ORDER OF NUMBER OF TRANSACTIONS
-
 import pandas as pd
 
 # Read the CSV file
