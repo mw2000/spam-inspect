@@ -1,40 +1,48 @@
 #!/usr/bin/env python3
-import sqlite3
 import argparse
 from pathlib import Path
+from utils.connection_factory import get_write_connection, release_connection
+from utils.logger import setup_logger
+
+logger = setup_logger('delete_blocks')
 
 def delete_blocks(start_block: int, end_block: int):
     """Delete blocks within the specified range from the database."""
-    db_path = Path(__file__).parent.parent / 'block_cache.db'
-    
-    if not db_path.exists():
-        print(f"Error: Database not found at {db_path}")
-        return
+    conn = get_write_connection()
     
     try:
-        conn = sqlite3.connect(db_path)
-        c = conn.cursor()
+        cursor = conn.cursor()
         
         # Get count of blocks to be deleted
-        c.execute("""
+        cursor.execute("""
             SELECT COUNT(*) FROM block_data 
-            WHERE block_number >= ? AND block_number <= ?
+            WHERE block_number >= %s AND block_number <= %s
         """, (start_block, end_block))
-        count = c.fetchone()[0]
+        count = cursor.fetchone()[0]
         
-        # Delete the blocks
-        c.execute("""
+        # First delete related transaction data to maintain referential integrity
+        cursor.execute("""
+            DELETE FROM tx_analysis 
+            WHERE block_number >= %s AND block_number <= %s
+        """, (start_block, end_block))
+        
+        # Then delete the blocks
+        cursor.execute("""
             DELETE FROM block_data 
-            WHERE block_number >= ? AND block_number <= ?
+            WHERE block_number >= %s AND block_number <= %s
         """, (start_block, end_block))
         
         conn.commit()
-        conn.close()
         
+        logger.info(f"Successfully deleted {count} blocks between {start_block} and {end_block}")
         print(f"Successfully deleted {count} blocks between {start_block} and {end_block}")
         
     except Exception as e:
+        conn.rollback()
+        logger.error(f"Error deleting blocks: {e}")
         print(f"Error deleting blocks: {e}")
+    finally:
+        release_connection(conn)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Delete blocks from the cache database")

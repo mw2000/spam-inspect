@@ -1,6 +1,8 @@
-import sqlite3
 from typing import List, Tuple
-from utils.connection_factory import get_read_connection
+from utils.connection_factory import get_read_connection, release_connection
+from utils.logger import setup_logger
+
+logger = setup_logger('block_ranges')
 
 def get_block_ranges() -> List[Tuple[int, int]]:
     """
@@ -8,34 +10,36 @@ def get_block_ranges() -> List[Tuple[int, int]]:
     Returns a list of tuples containing (start_block, end_block) for each range.
     """
     conn = get_read_connection()
-    cursor = conn.cursor()
-    
-    # Get all block numbers ordered - using correct table name 'block_data'
-    cursor.execute("SELECT block_number FROM block_data ORDER BY block_number")
-    blocks = [row[0] for row in cursor.fetchall()]
-    
-    if not blocks:
-        return []
-    
-    ranges = []
-    range_start = blocks[0]
-    prev_block = blocks[0]
-    
-    for block in blocks[1:]:
-        if block != prev_block + 1:
-            # Gap found, end the current range
-            ranges.append((range_start, prev_block))
-            range_start = block
-        prev_block = block
-    
-    # Add the last range
-    ranges.append((range_start, prev_block))
-    
-    conn.close()
-    return ranges
+    try:
+        cursor = conn.cursor()
+        
+        # Get all block numbers ordered
+        cursor.execute("SELECT block_number FROM block_data ORDER BY block_number")
+        blocks = [row[0] for row in cursor.fetchall()]
+        
+        if not blocks:
+            return []
+        
+        ranges = []
+        range_start = blocks[0]
+        prev_block = blocks[0]
+        
+        for block in blocks[1:]:
+            if block != prev_block + 1:
+                # Gap found, end the current range
+                ranges.append((range_start, prev_block))
+                range_start = block
+            prev_block = block
+        
+        # Add the last range
+        ranges.append((range_start, prev_block))
+        
+        return ranges
+    finally:
+        release_connection(conn)
 
 def print_block_ranges():
-    """Print available block ranges in a formatted way."""
+    """Print available block ranges in a formatted way."""    
     ranges = get_block_ranges()
     
     if not ranges:

@@ -1,82 +1,137 @@
 import pandas as pd
 import matplotlib.pyplot as plt
-import sqlite3
 from typing import Dict, List, Optional, Tuple
 import numpy as np
-from utils.data_handler import init_db, DB_PATH
+import os
+from utils.connection_factory import get_read_connection, release_connection
 
-def load_and_prepare_data_from_db(db_path: str = DB_PATH, start_block: int = None, end_block: int = None, 
+# Default path for block date mapping
+DEFAULT_MAPPING_CSV = 'block_date_mapping.csv'
+
+def load_and_prepare_data_from_db(start_block: int = None, end_block: int = None, 
                                  chunk_size: int = 10000) -> pd.DataFrame:
-    """Load and prepare the transaction data from the database in chunks."""
-    conn = init_db(db_path)
+    """
+    Load transaction data from the database and prepare it for analysis.
+    
+    Args:
+        start_block: Optional starting block number
+        end_block: Optional ending block number
+        chunk_size: Number of blocks to process in each chunk
+    
+    Returns:
+        DataFrame with block statistics
+    """
+    conn = get_read_connection()
     
     try:
-        # Build query with optional block range filters
-        query = "SELECT * FROM tx_analysis WHERE 1=1"
+        # Build query conditions
+        conditions = []
         params = []
         
         if start_block is not None:
-            query += " AND block_number >= ?"
+            conditions.append("block_number >= %s")
             params.append(start_block)
+        
         if end_block is not None:
-            query += " AND block_number <= ?"
+            conditions.append("block_number <= %s")
             params.append(end_block)
         
-        # Add ORDER BY to ensure consistent chunking
-        query += " ORDER BY block_number"
+        where_clause = " AND ".join(conditions)
+        if where_clause:
+            where_clause = "WHERE " + where_clause
         
-        # Process data in chunks to avoid memory issues
-        print(f"Loading data in chunks of {chunk_size} rows...")
+        # Get all blocks in the range
+        cursor = conn.cursor()
+        cursor.execute(f"SELECT DISTINCT block_number FROM tx_analysis {where_clause} ORDER BY block_number", params)
+        blocks = [row[0] for row in cursor.fetchall()]
         
-        # Use generator expression to process data in chunks
-        chunks = pd.read_sql_query(query, conn, params=params, chunksize=chunk_size)
-        
-        # Process each chunk and collect results
-        block_stats_list = []
-        total_rows = 0
-        
-        for i, chunk in enumerate(chunks):
-            # Process this chunk
-            chunk['is_spam'] = chunk['is_spam'].astype(bool)
-            chunk['block_number'] = chunk['block_number'].astype(str)
-            chunk['total_fee'] = chunk['base_fee_paid'] + chunk['priority_fee_paid'] + chunk['l1_fee']
-            
-            # Filter deposit-only blocks
-            chunk = filter_deposit_blocks(chunk)
-            
-            # Calculate stats for this chunk
-            chunk_stats = calculate_block_stats(chunk)
-            block_stats_list.append(chunk_stats)
-            
-            total_rows += len(chunk)
-            print(f"Processed chunk {i+1} ({total_rows} transactions so far)")
-        
-        # Combine all chunk results
-        if not block_stats_list:
-            print("No data found in the specified block range.")
+        if not blocks:
+            print("No blocks found in the specified range.")
             return pd.DataFrame()
+        
+        print(f"Found {len(blocks):,} blocks in the specified range.")
+        
+        # Process in chunks to avoid memory issues
+        block_stats = []
+        
+        for i in range(0, len(blocks), chunk_size):
+            chunk_blocks = blocks[i:i+chunk_size]
+            min_block = min(chunk_blocks)
+            max_block = max(chunk_blocks)
             
-        block_stats = pd.concat(block_stats_list)
+            print(f"Processing blocks {min_block:,} to {max_block:,} ({len(chunk_blocks):,} blocks)...")
+            
+            # Get total transactions per block
+            cursor.execute(f"""
+                SELECT block_number, COUNT(*) as tx_count, 
+                       SUM(gas_used) as gas_used, 
+                       SUM(base_fee_paid + priority_fee_paid) as fees_paid
+                FROM tx_analysis
+                WHERE block_number BETWEEN %s AND %s
+                GROUP BY block_number
+                ORDER BY block_number
+            """, (min_block, max_block))
+            
+            total_stats = {}
+            for row in cursor.fetchall():
+                block_num, tx_count, gas_used, fees_paid = row
+                total_stats[block_num] = {
+                    'total_tx': tx_count,
+                    'total_gas': gas_used or 0,  # Handle NULL
+                    'total_fees': fees_paid or 0  # Handle NULL
+                }
+            
+            # Get bot transactions per block
+            cursor.execute(f"""
+                SELECT block_number, COUNT(*) as tx_count, 
+                       SUM(gas_used) as gas_used, 
+                       SUM(base_fee_paid + priority_fee_paid) as fees_paid
+                FROM tx_analysis
+                WHERE block_number BETWEEN %s AND %s AND is_spam = 1
+                GROUP BY block_number
+                ORDER BY block_number
+            """, (min_block, max_block))
+            
+            bot_stats = {}
+            for row in cursor.fetchall():
+                block_num, tx_count, gas_used, fees_paid = row
+                bot_stats[block_num] = {
+                    'bot_tx': tx_count,
+                    'bot_gas': gas_used or 0,  # Handle NULL
+                    'bot_fees': fees_paid or 0  # Handle NULL
+                }
+            
+            # Combine the stats
+            for block_num in total_stats:
+                stats = {
+                    'block_number': block_num,
+                    'total_tx': total_stats[block_num]['total_tx'],
+                    'total_gas': total_stats[block_num]['total_gas'],
+                    'total_fees': total_stats[block_num]['total_fees'],
+                    'bot_tx': bot_stats.get(block_num, {}).get('bot_tx', 0),
+                    'bot_gas': bot_stats.get(block_num, {}).get('bot_gas', 0),
+                    'bot_fees': bot_stats.get(block_num, {}).get('bot_fees', 0)
+                }
+                block_stats.append(stats)
         
-        # Combine any duplicate blocks that might have been split across chunks
-        block_stats = block_stats.groupby(block_stats.index).agg({
-            'total_txs': 'sum',
-            'bot_txs': 'sum',
-            'total_gas': 'sum',
-            'bot_gas': 'sum',
-            'total_fees': 'sum',
-            'bot_fees': 'sum'
-        })
+        # Convert to DataFrame
+        df = pd.DataFrame(block_stats)
         
-        # Recalculate percentages
-        block_stats['bot_tx_percentage'] = (block_stats['bot_txs'] / block_stats['total_txs']) * 100
-        block_stats['bot_gas_percentage'] = (block_stats['bot_gas'] / block_stats['total_gas']) * 100
-        block_stats['bot_fee_percentage'] = (block_stats['bot_fees'] / block_stats['total_fees']) * 100
+        if df.empty:
+            return df
         
-        return block_stats
+        # Set block_number as index
+        df = df.set_index('block_number')
+        
+        # Calculate percentages
+        df['bot_tx_percentage'] = (df['bot_tx'] / df['total_tx']) * 100
+        df['bot_gas_percentage'] = (df['bot_gas'] / df['total_gas']) * 100
+        df['bot_fee_percentage'] = (df['bot_fees'] / df['total_fees']) * 100
+        
+        return df
     
     finally:
-        conn.close()
+        release_connection(conn)
 
 def filter_deposit_blocks(df: pd.DataFrame) -> pd.DataFrame:
     """Filter out deposit-only blocks from a dataframe."""
@@ -120,12 +175,17 @@ def calculate_block_stats(df: pd.DataFrame) -> pd.DataFrame:
     return block_stats
 
 def plot_block_stats(block_stats: pd.DataFrame, output_path: str = 'block_stats.png', 
-                    window: int = 10, title_suffix: str = "", max_points: int = 1000):
+                    window: int = 10, title_suffix: str = "", max_points: int = 1000,
+                    date: str = None):
     """Create a visualization of block statistics with moving averages, downsampling if needed."""
     # Calculate moving averages
     ma_tx = block_stats['bot_tx_percentage'].rolling(window=window, center=True).mean()
     ma_gas = block_stats['bot_gas_percentage'].rolling(window=window, center=True).mean()
     ma_fee = block_stats['bot_fee_percentage'].rolling(window=window, center=True).mean()
+    
+    # Get the actual min and max block numbers for reference
+    min_block = block_stats.index.min()
+    max_block = block_stats.index.max()
     
     # Downsample if there are too many points
     num_points = len(block_stats)
@@ -193,58 +253,286 @@ def plot_block_stats(block_stats: pd.DataFrame, output_path: str = 'block_stats.
         ax.grid(True, axis='y', linestyle='--', alpha=0.2)
         ax.legend(frameon=False)
     
-    # Add x-axis labels for a few key points
+    # Add x-axis labels for a few key points, ensuring we include the min and max blocks
     if len(x) > 0:
+        # Create evenly spaced ticks, but ensure first and last points are included
         num_ticks = min(5, len(x))
-        tick_indices = [int(i * (len(x) - 1) / (num_ticks - 1)) for i in range(num_ticks)]
-        for ax in [ax1, ax2, ax3]:
-            ax.set_xticks([x[i] for i in tick_indices])
-            ax.set_xticklabels([block_numbers[i] for i in tick_indices], rotation=45)
+        
+        # Always include the first and last points
+        if num_ticks >= 2:
+            tick_indices = [0]  # First point
+            
+            # Add middle points if we have more than 2 ticks
+            if num_ticks > 2:
+                middle_ticks = [int(i * (len(x) - 1) / (num_ticks - 1)) for i in range(1, num_ticks - 1)]
+                tick_indices.extend(middle_ticks)
+            
+            tick_indices.append(len(x) - 1)  # Last point
+            
+            # Ensure we're showing the actual min and max block numbers in the dataset
+            block_labels = []
+            for i in tick_indices:
+                if i == 0:
+                    block_labels.append(str(min_block))
+                elif i == len(x) - 1:
+                    block_labels.append(str(max_block))
+                else:
+                    block_labels.append(block_numbers[i])
+            
+            for ax in [ax1, ax2, ax3]:
+                ax.set_xticks([x[i] for i in tick_indices])
+                ax.set_xticklabels(block_labels, rotation=45)
     
     # Add a note about the window size to the figure
     fig.text(0.02, 0.01, f"Moving average window: {window} blocks", fontsize=8, color='gray')
+    
+    # Add a note about the actual block range
+    fig.text(0.98, 0.01, f"Block range: {min_block} - {max_block}", fontsize=8, color='gray', ha='right')
+    
+    # Update title if we have a date
+    if date:
+        title_suffix = f" ({date})"
     
     plt.tight_layout()
     print(f"Saving plot to {output_path}...")
     plt.savefig(output_path, dpi=300, bbox_inches='tight')
     plt.close()
 
-def print_summary_stats(block_stats: pd.DataFrame):
-    """Print summary statistics."""
+def print_summary_stats(block_stats: pd.DataFrame, date: str = None):
+    """Print summary statistics for the block data."""
     print("\nOverall Statistics:")
-    print("-" * 50)
+    print("--------------------------------------------------")
     
-    # Transaction stats
-    total_txs = block_stats['total_txs'].sum()
-    total_bot_txs = block_stats['bot_txs'].sum()
-    print(f"\nTransactions:")
-    print(f"Total Transactions: {total_txs:,}")
-    print(f"Bot Transactions: {total_bot_txs:,}")
-    print(f"Bot Transaction Percentage: {(total_bot_txs/total_txs)*100:.2f}%")
+    # Check if we have data
+    if block_stats.empty:
+        print("No data available.")
+        return
     
-    # Gas stats
+    # Get date string if provided
+    date_str = f" for {date}" if date else ""
+    
+    # Calculate overall statistics
+    total_txs = block_stats['total_tx'].sum()  # Changed from 'total_txs' to 'total_tx'
     total_gas = block_stats['total_gas'].sum()
-    total_bot_gas = block_stats['bot_gas'].sum()
-    print(f"\nGas Usage:")
-    print(f"Total Gas Used: {total_gas:,}")
-    print(f"Bot Gas Used: {total_bot_gas:,}")
-    print(f"Bot Gas Percentage: {(total_bot_gas/total_gas)*100:.2f}%")
-    
-    # Fee stats
     total_fees = block_stats['total_fees'].sum()
-    total_bot_fees = block_stats['bot_fees'].sum()
-    print(f"\nFees:")
-    print(f"Total Fees: {total_fees:.6f} ETH")
-    print(f"Bot Fees: {total_bot_fees:.6f} ETH")
-    print(f"Bot Fee Percentage: {(total_bot_fees/total_fees)*100:.2f}%")
-
-def analyze_stats(db_path: str = DB_PATH, window: int = None, start_block: int = None, 
-                 end_block: int = None, output_path: str = 'block_stats.png', 
-                 chunk_size: int = 10000, max_plot_points: int = 1000):
-    """Main function to analyze and visualize transaction statistics from the database."""
-    print(f"Analyzing blocks from {start_block or 'start'} to {end_block or 'end'}...")
     
-    block_stats = load_and_prepare_data_from_db(db_path, start_block, end_block, chunk_size)
+    bot_txs = block_stats['bot_tx'].sum()  # May need to change this too if it's also misnamed
+    bot_gas = block_stats['bot_gas'].sum()
+    bot_fees = block_stats['bot_fees'].sum()
+    
+    # Calculate percentages
+    bot_tx_pct = (bot_txs / total_txs) * 100 if total_txs > 0 else 0
+    bot_gas_pct = (bot_gas / total_gas) * 100 if total_gas > 0 else 0
+    bot_fee_pct = (bot_fees / total_fees) * 100 if total_fees > 0 else 0
+    
+    # Print statistics
+    print(f"Total Blocks{date_str}: {len(block_stats):,}")
+    print(f"Total Transactions: {total_txs:,}")
+    print(f"Total Gas Used: {total_gas:,}")
+    print(f"Total Fees Paid: {total_fees:.4f} ETH")
+    print()
+    print(f"Bot Transactions: {bot_txs:,} ({bot_tx_pct:.2f}%)")
+    print(f"Bot Gas Used: {bot_gas:,} ({bot_gas_pct:.2f}%)")
+    print(f"Bot Fees Paid: {bot_fees:.4f} ETH ({bot_fee_pct:.2f}%)")
+
+def ensure_block_date_mapping(start_block: int, end_block: int, mapping_csv: str = DEFAULT_MAPPING_CSV) -> pd.DataFrame:
+    """
+    Ensures that a block date mapping exists and covers the requested block range.
+    If the mapping doesn't exist or doesn't cover the full range, it will be created or extended.
+    
+    Args:
+        start_block: Start block number
+        end_block: End block number
+        mapping_csv: Path to the mapping CSV file
+        
+    Returns:
+        DataFrame containing the block date mapping
+    """
+    from utils.block_date_mapper import load_block_date_mapping, generate_block_date_mapping
+    
+    # Check if mapping file exists
+    if not os.path.exists(mapping_csv):
+        print(f"Block date mapping file not found. Generating mapping for blocks {start_block} to {end_block}...")
+        generate_block_date_mapping(
+            start_block=start_block,
+            end_block=end_block,
+            output_path=mapping_csv
+        )
+        return load_block_date_mapping(mapping_csv)
+    
+    # Load existing mapping
+    mapping_df = load_block_date_mapping(mapping_csv)
+    
+    if mapping_df.empty:
+        print(f"Existing mapping is empty. Generating new mapping for blocks {start_block} to {end_block}...")
+        generate_block_date_mapping(
+            start_block=start_block,
+            end_block=end_block,
+            output_path=mapping_csv
+        )
+        return load_block_date_mapping(mapping_csv)
+    
+    # Check if the mapping covers our range
+    min_block = mapping_df['first_block'].min()
+    max_block = mapping_df['last_block'].max()
+    
+    # If our range is fully covered, return the mapping
+    if start_block >= min_block and end_block <= max_block:
+        print(f"Using existing block date mapping (covers blocks {min_block} to {max_block})")
+        return mapping_df
+    
+    # If we need to extend the mapping
+    print(f"Existing mapping covers blocks {min_block} to {max_block}, but requested range is {start_block} to {end_block}")
+    
+    # Determine which parts need to be extended
+    new_start = min(start_block, min_block)
+    new_end = max(end_block, max_block)
+    
+    if new_start < min_block:
+        print(f"Extending mapping to include earlier blocks ({new_start} to {min_block-1})...")
+    
+    if new_end > max_block:
+        print(f"Extending mapping to include later blocks ({max_block+1} to {new_end})...")
+    
+    # Generate new mapping for the extended range
+    temp_csv = f"{mapping_csv}.temp"
+    generate_block_date_mapping(
+        start_block=new_start,
+        end_block=new_end,
+        output_path=temp_csv
+    )
+    
+    # Load the new mapping
+    new_mapping_df = load_block_date_mapping(temp_csv)
+    
+    # Merge the mappings (keep the old data where it exists, add the new data)
+    merged_mapping = pd.concat([mapping_df, new_mapping_df])
+    merged_mapping = merged_mapping.drop_duplicates(subset=['date']).sort_values('date')
+    
+    # Save the merged mapping
+    merged_mapping.to_csv(mapping_csv, index=False)
+    
+    # Clean up the temporary file
+    if os.path.exists(temp_csv):
+        os.remove(temp_csv)
+    
+    print(f"Updated block date mapping now covers blocks {merged_mapping['first_block'].min()} to {merged_mapping['last_block'].max()}")
+    return merged_mapping
+
+def analyze_stats(window: int = None, start_block: int = None, 
+                 end_block: int = None, output_path: str = 'block_stats.png', 
+                 chunk_size: int = 10000, max_plot_points: int = 1000,
+                 daily: bool = False, mapping_csv: str = DEFAULT_MAPPING_CSV,
+                 output_dir: str = 'daily_stats'):
+    """
+    Analyze transaction statistics and generate visualizations.
+    
+    Args:
+        window: Window size for moving averages
+        start_block: Starting block number
+        end_block: Ending block number
+        output_path: Path to save the output visualization
+        chunk_size: Number of blocks to process in each chunk
+        max_plot_points: Maximum number of points to plot
+        daily: Whether to generate daily statistics
+        mapping_csv: Path to block-date mapping CSV
+        output_dir: Directory to save daily statistics
+    """
+    # Generate a filename with block range if start and end blocks are provided
+    if start_block is not None and end_block is not None:
+        # Extract the directory and base filename
+        output_dir_path = os.path.dirname(output_path)
+        if not output_dir_path:
+            output_dir_path = '.'
+        
+        # Create a new filename with block range
+        base_name = 'block_stats'
+        extension = '.png'
+        if os.path.basename(output_path) != 'block_stats.png':
+            base_name, extension = os.path.splitext(os.path.basename(output_path))
+        
+        output_path = os.path.join(output_dir_path, f"{base_name}_{start_block}_{end_block}{extension}")
+    
+    # Handle daily analysis if requested
+    if daily:
+        try:
+            # Create output directory if it doesn't exist
+            os.makedirs(output_dir, exist_ok=True)
+            
+            # Ensure we have block-date mapping for the requested range
+            mapping_df = ensure_block_date_mapping(start_block, end_block, mapping_csv)
+            
+            # Filter mapping to the requested block range
+            filtered_mapping = mapping_df.copy()
+            if start_block is not None:
+                filtered_mapping = filtered_mapping[filtered_mapping['last_block'] >= start_block]
+            if end_block is not None:
+                filtered_mapping = filtered_mapping[filtered_mapping['first_block'] <= end_block]
+            
+            if filtered_mapping.empty:
+                print("No dates found in the specified block range.")
+                return
+            
+            # Generate stats for each day
+            for _, row in filtered_mapping.iterrows():
+                date = row['date']
+                day_start_block = max(row['first_block'], start_block) if start_block is not None else row['first_block']
+                day_end_block = min(row['last_block'], end_block) if end_block is not None else row['last_block']
+                
+                day_output_path = os.path.join(output_dir, f"stats_{date}.png")
+                print(f"Analyzing statistics for {date} (blocks {day_start_block} to {day_end_block})...")
+                
+                # Load data for this day
+                day_stats = load_and_prepare_data_from_db(day_start_block, day_end_block, chunk_size)
+                
+                if day_stats.empty:
+                    print(f"No transaction data found for {date}.")
+                    continue
+                
+                # Dynamically adjust window size if not explicitly provided
+                day_window = window
+                if day_window is None:
+                    # Calculate window size based on number of blocks
+                    num_blocks = len(day_stats)
+                    day_window = max(2, min(100, int(num_blocks * 0.05)))
+                    print(f"Automatically selected window size: {day_window} blocks")
+                
+                # Plot and print stats for this day
+                plot_block_stats(
+                    day_stats, 
+                    output_path=day_output_path, 
+                    window=day_window,
+                    title_suffix=f" ({date})",
+                    max_points=max_plot_points,
+                    date=date
+                )
+                print_summary_stats(day_stats, date=date)
+            
+            # Also generate an overall stats file for the entire range
+            overall_output_path = os.path.join(output_dir, f"stats_overall_{start_block}_to_{end_block}.png")
+            print(f"Generating overall statistics for blocks {start_block} to {end_block}...")
+            
+            # Call the regular analysis for the overall range
+            analyze_stats(
+                window=window,
+                start_block=start_block,
+                end_block=end_block,
+                output_path=overall_output_path,
+                chunk_size=chunk_size,
+                max_plot_points=max_plot_points,
+                daily=False  # Prevent recursion
+            )
+            
+            return
+        
+        except ImportError:
+            print("Warning: block_date_mapper module not found. Falling back to regular analysis.")
+    
+    # Regular block-based analysis (non-daily)
+    print(f"Analyzing blocks from {start_block or 'start'} to {end_block or 'end'}...")
+    print(f"Output will be saved to: {output_path}")
+    
+    block_stats = load_and_prepare_data_from_db(start_block, end_block, chunk_size)
     
     if block_stats.empty:
         print("No transaction data found in the specified block range.")

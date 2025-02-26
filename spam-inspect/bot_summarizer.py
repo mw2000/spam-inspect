@@ -3,7 +3,7 @@ import pandas as pd
 import argparse
 import os
 from utils.logger import setup_logger
-from utils.connection_factory import get_read_connection, get_write_connection, release_connection
+from utils.connection_factory import get_read_connection, release_connection
 from tqdm import tqdm
 
 logger = setup_logger('bot_summarizer')
@@ -34,13 +34,10 @@ def summarize_bot_transactions(start_block: int = None, end_block: int = None,
         limit: Optional limit on number of top bots to include in the report
         output_dir: Directory to save output files
     """
-    # Initialize database connection
-    conn = get_write_connection()
+    # Initialize database connection - read-only is sufficient
+    conn = get_read_connection()
     
     try:
-        # Create indexes to speed up queries
-        create_indexes(conn)
-        
         # Create output directory if it doesn't exist
         os.makedirs(output_dir, exist_ok=True)
         
