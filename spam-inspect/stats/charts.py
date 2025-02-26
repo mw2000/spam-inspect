@@ -423,7 +423,7 @@ def analyze_stats(window: int = None, start_block: int = None,
                  end_block: int = None, output_path: str = 'block_stats.png', 
                  chunk_size: int = 10000, max_plot_points: int = 1000,
                  daily: bool = False, mapping_csv: str = DEFAULT_MAPPING_CSV,
-                 output_dir: str = 'daily_stats'):
+                 output_dir: str = 'daily_stats', daily_averages: bool = True):
     """
     Analyze transaction statistics and generate visualizations.
     
@@ -437,6 +437,7 @@ def analyze_stats(window: int = None, start_block: int = None,
         daily: Whether to generate daily statistics
         mapping_csv: Path to block-date mapping CSV
         output_dir: Directory to save daily statistics
+        daily_averages: Whether to plot daily averages instead of block-by-block data
     """
     # Generate a filename with block range if start and end blocks are provided
     if start_block is not None and end_block is not None:
@@ -456,9 +457,6 @@ def analyze_stats(window: int = None, start_block: int = None,
     # Handle daily analysis if requested
     if daily:
         try:
-            # Create output directory if it doesn't exist
-            os.makedirs(output_dir, exist_ok=True)
-            
             # Ensure we have block-date mapping for the requested range
             mapping_df = ensure_block_date_mapping(start_block, end_block, mapping_csv)
             
@@ -473,14 +471,15 @@ def analyze_stats(window: int = None, start_block: int = None,
                 print("No dates found in the specified block range.")
                 return
             
-            # Generate stats for each day
+            # For daily averages, we'll collect stats for each day
+            daily_stats_list = []
+            
             for _, row in filtered_mapping.iterrows():
                 date = row['date']
                 day_start_block = max(row['first_block'], start_block) if start_block is not None else row['first_block']
                 day_end_block = min(row['last_block'], end_block) if end_block is not None else row['last_block']
                 
-                day_output_path = os.path.join(output_dir, f"stats_{date}.png")
-                print(f"Analyzing statistics for {date} (blocks {day_start_block} to {day_end_block})...")
+                print(f"Loading data for {date} (blocks {day_start_block} to {day_end_block})...")
                 
                 # Load data for this day
                 day_stats = load_and_prepare_data_from_db(day_start_block, day_end_block, chunk_size)
@@ -489,42 +488,39 @@ def analyze_stats(window: int = None, start_block: int = None,
                     print(f"No transaction data found for {date}.")
                     continue
                 
-                # Dynamically adjust window size if not explicitly provided
-                day_window = window
-                if day_window is None:
-                    # Calculate window size based on number of blocks
-                    num_blocks = len(day_stats)
-                    day_window = max(2, min(100, int(num_blocks * 0.05)))
-                    print(f"Automatically selected window size: {day_window} blocks")
+                # Calculate daily averages
+                daily_avg = {
+                    'date': date,
+                    'bot_tx_percentage': day_stats['bot_tx_percentage'].mean(),
+                    'bot_gas_percentage': day_stats['bot_gas_percentage'].mean(),
+                    'bot_fee_percentage': day_stats['bot_fee_percentage'].mean(),
+                    'total_tx': day_stats['total_tx'].sum(),
+                    'total_gas': day_stats['total_gas'].sum(),
+                    'total_fees': day_stats['total_fees'].sum(),
+                    'bot_tx': day_stats['bot_tx'].sum(),
+                    'bot_gas': day_stats['bot_gas'].sum(),
+                    'bot_fees': day_stats['bot_fees'].sum(),
+                    'block_count': len(day_stats)
+                }
                 
-                # Plot and print stats for this day
-                plot_block_stats(
-                    day_stats, 
-                    output_path=day_output_path, 
-                    window=day_window,
-                    title_suffix=f" ({date})",
-                    max_points=max_plot_points,
-                    date=date
-                )
-                print_summary_stats(day_stats, date=date)
+                daily_stats_list.append(daily_avg)
+                print(f"Processed {date}: Bot TX: {daily_avg['bot_tx_percentage']:.2f}%, Gas: {daily_avg['bot_gas_percentage']:.2f}%, Fees: {daily_avg['bot_fee_percentage']:.2f}%")
             
-            # Also generate an overall stats file for the entire range
-            overall_output_path = os.path.join(output_dir, f"stats_overall_{start_block}_to_{end_block}.png")
-            print(f"Generating overall statistics for blocks {start_block} to {end_block}...")
+            # Convert to DataFrame and sort by date
+            daily_df = pd.DataFrame(daily_stats_list)
+            if daily_df.empty:
+                print("No data found for any day in the specified range.")
+                return
             
-            # Call the regular analysis for the overall range
-            analyze_stats(
-                window=window,
-                start_block=start_block,
-                end_block=end_block,
-                output_path=overall_output_path,
-                chunk_size=chunk_size,
-                max_plot_points=max_plot_points,
-                daily=False  # Prevent recursion
-            )
+            daily_df = daily_df.sort_values('date')
             
+            # Plot daily averages
+            plot_daily_averages(daily_df, output_path)
+            
+            # Print overall summary
+            print_daily_summary(daily_df)
             return
-        
+            
         except ImportError:
             print("Warning: block_date_mapper module not found. Falling back to regular analysis.")
     
@@ -560,4 +556,116 @@ def analyze_stats(window: int = None, start_block: int = None,
     
     plot_block_stats(block_stats, output_path=output_path, window=window, 
                     title_suffix=title_suffix, max_points=max_plot_points)
-    print_summary_stats(block_stats) 
+    print_summary_stats(block_stats)
+
+def plot_daily_averages(daily_df: pd.DataFrame, output_path: str = 'daily_averages.png'):
+    """
+    Plot daily average statistics.
+    
+    Args:
+        daily_df: DataFrame containing daily statistics
+        output_path: Path to save the output visualization
+    """
+    # Set up a clean, minimal style
+    plt.rcParams.update({
+        'figure.facecolor': 'white',
+        'axes.facecolor': 'white',
+        'axes.grid': False,
+        'axes.edgecolor': 'black',
+        'axes.linewidth': 1.0,
+        'font.size': 10,
+        'lines.linewidth': 2.0,
+    })
+    
+    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(12, 10))
+    
+    # Convert dates to datetime for better x-axis formatting
+    daily_df['date'] = pd.to_datetime(daily_df['date'])
+    
+    # Plot transaction percentages
+    ax1.plot(daily_df['date'], daily_df['bot_tx_percentage'], 
+            marker='o', linestyle='-', color='#ff7f0e', alpha=0.7)
+    ax1.set_title('Daily Average Bot Transaction Percentage', pad=10)
+    ax1.set_ylabel('Percentage')
+    ax1.set_ylim(0, min(100, daily_df['bot_tx_percentage'].max() * 1.2))
+    ax1.spines['top'].set_visible(False)
+    ax1.spines['right'].set_visible(False)
+    
+    # Plot gas usage percentages
+    ax2.plot(daily_df['date'], daily_df['bot_gas_percentage'], 
+            marker='o', linestyle='-', color='#2ca02c', alpha=0.7)
+    ax2.set_title('Daily Average Bot Gas Usage Percentage', pad=10)
+    ax2.set_ylabel('Percentage')
+    ax2.set_ylim(0, min(100, daily_df['bot_gas_percentage'].max() * 1.2))
+    ax2.spines['top'].set_visible(False)
+    ax2.spines['right'].set_visible(False)
+    
+    # Plot fee percentages
+    ax3.plot(daily_df['date'], daily_df['bot_fee_percentage'], 
+            marker='o', linestyle='-', color='#d62728', alpha=0.7)
+    ax3.set_title('Daily Average Bot Fee Percentage', pad=10)
+    ax3.set_ylabel('Percentage')
+    ax3.set_xlabel('Date')
+    ax3.set_ylim(0, min(100, daily_df['bot_fee_percentage'].max() * 1.2))
+    ax3.spines['top'].set_visible(False)
+    ax3.spines['right'].set_visible(False)
+    
+    # Add a light horizontal grid to all plots
+    for ax in [ax1, ax2, ax3]:
+        ax.grid(True, axis='y', linestyle='--', alpha=0.2)
+        ax.xaxis.set_major_formatter(plt.matplotlib.dates.DateFormatter('%Y-%m-%d'))
+        plt.setp(ax.xaxis.get_majorticklabels(), rotation=45, ha='right')
+    
+    # Add date range to the figure
+    start_date = daily_df['date'].min().strftime('%Y-%m-%d')
+    end_date = daily_df['date'].max().strftime('%Y-%m-%d')
+    fig.text(0.98, 0.01, f"Date range: {start_date} to {end_date}", fontsize=8, color='gray', ha='right')
+    
+    plt.tight_layout()
+    print(f"Saving daily averages plot to {output_path}...")
+    plt.savefig(output_path, dpi=300, bbox_inches='tight')
+    plt.close()
+
+def print_daily_summary(daily_df: pd.DataFrame):
+    """Print summary of daily statistics."""
+    print("\nDaily Statistics Summary:")
+    print("--------------------------------------------------")
+    
+    # Check if we have data
+    if daily_df.empty:
+        print("No data available.")
+        return
+    
+    # Calculate overall statistics
+    total_blocks = daily_df['block_count'].sum()
+    total_txs = daily_df['total_tx'].sum()
+    total_gas = daily_df['total_gas'].sum()
+    total_fees = daily_df['total_fees'].sum()
+    
+    bot_txs = daily_df['bot_tx'].sum()
+    bot_gas = daily_df['bot_gas'].sum()
+    bot_fees = daily_df['bot_fees'].sum()
+    
+    # Calculate percentages
+    bot_tx_pct = (bot_txs / total_txs) * 100 if total_txs > 0 else 0
+    bot_gas_pct = (bot_gas / total_gas) * 100 if total_gas > 0 else 0
+    bot_fee_pct = (bot_fees / total_fees) * 100 if total_fees > 0 else 0
+    
+    # Print statistics
+    print(f"Date Range: {daily_df['date'].min().strftime('%Y-%m-%d')} to {daily_df['date'].max().strftime('%Y-%m-%d')}")
+    print(f"Total Days: {len(daily_df)}")
+    print(f"Total Blocks: {total_blocks:,}")
+    print(f"Total Transactions: {total_txs:,}")
+    print(f"Total Gas Used: {total_gas:,}")
+    print(f"Total Fees Paid: {total_fees:.4f} ETH")
+    print()
+    print(f"Bot Transactions: {bot_txs:,} ({bot_tx_pct:.2f}%)")
+    print(f"Bot Gas Used: {bot_gas:,} ({bot_gas_pct:.2f}%)")
+    print(f"Bot Fees Paid: {bot_fees:.4f} ETH ({bot_fee_pct:.2f}%)")
+    print()
+    
+    # Print daily averages
+    print("Daily Averages:")
+    print(f"Bot Transaction %: {daily_df['bot_tx_percentage'].mean():.2f}%")
+    print(f"Bot Gas Usage %: {daily_df['bot_gas_percentage'].mean():.2f}%")
+    print(f"Bot Fee %: {daily_df['bot_fee_percentage'].mean():.2f}%") 
