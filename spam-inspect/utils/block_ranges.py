@@ -1,13 +1,13 @@
 import sqlite3
 from typing import List, Tuple
-from utils.data_handler import init_db
+from utils.connection_factory import get_read_connection
 
 def get_block_ranges() -> List[Tuple[int, int]]:
     """
     Find continuous block ranges in the database.
     Returns a list of tuples containing (start_block, end_block) for each range.
     """
-    conn = init_db()
+    conn = get_read_connection()
     cursor = conn.cursor()
     
     # Get all block numbers ordered - using correct table name 'block_data'
