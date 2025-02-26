@@ -26,7 +26,8 @@ def get_connection_pool():
             port=config.get('pg_port', 5432),
             database=config.get('pg_database', 'block_cache'),
             user=config.get('pg_user', 'postgres'),
-            password=config.get('pg_password', '')
+            password=config.get('pg_password', ''),
+            sslmode='require'
         )
         
         logger.info(f"Created PostgreSQL connection pool with {config.get('pg_min_connections', 5)}-{config.get('pg_max_connections', 20)} connections")
