@@ -21,9 +21,19 @@ def create_gas_fee_scatter_plot_range(start_block: int, end_block: int, config: 
     
     Dynamically sizes bubbles using sqrt(tx_count), scaled so that the address
     with the highest tx_count hits a fixed maximum marker area.
+    
+    For large block ranges (>500 blocks), filters out addresses with <10 transactions.
     """
     if config is None:
         config = get_config()
+    
+    # Determine if this is a large run
+    is_large_run = (end_block - start_block + 1) > 500
+    min_tx_threshold = 10 if is_large_run else 1
+    
+    if is_large_run:
+        print(f"Large block range detected ({end_block - start_block + 1} blocks). "
+              f"Will filter out addresses with fewer than {min_tx_threshold} transactions.")
     
     conn = get_read_connection()
     try:
@@ -115,9 +125,13 @@ def create_gas_fee_scatter_plot_range(start_block: int, end_block: int, config: 
         for address, txs in bot_groups.items():
             if not txs:
                 continue
+            tx_count = len(txs)
+            # Skip addresses with few transactions for large runs
+            if tx_count < min_tx_threshold:
+                continue
+                
             avg_fee = np.mean([tx['total_fee'] for tx in txs])
             total_gas = sum(tx['gas_used'] for tx in txs)
-            tx_count = len(txs)
             bot_data.append({
                 'address': address,
                 'avg_fee': avg_fee,
@@ -129,9 +143,13 @@ def create_gas_fee_scatter_plot_range(start_block: int, end_block: int, config: 
         for address, txs in non_bot_groups.items():
             if not txs:
                 continue
+            tx_count = len(txs)
+            # Skip addresses with few transactions for large runs
+            if tx_count < min_tx_threshold:
+                continue
+                
             avg_fee = np.mean([tx['total_fee'] for tx in txs])
             total_gas = sum(tx['gas_used'] for tx in txs)
-            tx_count = len(txs)
             non_bot_data.append({
                 'address': address,
                 'avg_fee': avg_fee,
@@ -230,8 +248,7 @@ def create_gas_fee_scatter_plot_range(start_block: int, end_block: int, config: 
 
         ax.set_title(
             f'Bots consume {bot_gas_ratio:.2f}% of total gas but pay only {bot_fee_ratio:.2f}% of total fees.\n'
-            f'Blocks {start_block} to {end_block}',
-            fontsize=15, fontweight='bold', pad=15
+            f'Blocks {start_block} to {end_block}'
         )
 
         ax.set_xlabel('Average Fee (ETH)', fontsize=13, fontweight='bold')
@@ -279,9 +296,21 @@ def create_gas_fee_scatter_plot_range(start_block: int, end_block: int, config: 
         # -------------------------------------------------------
         print(f"Blocks {start_block} to {end_block} Analysis (Grouped by Address):")
         print(f"Total transactions: {len(all_txs)}")
-        print(f"Unique bot addresses: {len(bot_df)}")
-        print(f"Unique non-bot addresses: {len(non_bot_df)}")
+        print(f"Unique bot addresses (after filtering): {len(bot_df)}")
+        print(f"Unique non-bot addresses (after filtering): {len(non_bot_df)}")
+        if is_large_run:
+            print(f"Note: Only showing addresses with {min_tx_threshold}+ transactions")
         print(f"Bots consume {bot_gas_ratio:.2f}% of total gas but pay only {bot_fee_ratio:.2f}% of total fees.")
+
+        # Add filtering info to the title
+        title_text = (
+            f'Bots consume {bot_gas_ratio:.2f}% of total gas but pay only {bot_fee_ratio:.2f}% of total fees.\n'
+            f'Blocks {start_block} to {end_block}'
+        )
+        if is_large_run:
+            title_text += f' (Showing addresses with {min_tx_threshold}+ transactions)'
+            
+        ax.set_title(title_text, fontsize=15, fontweight='bold', pad=15)
 
     finally:
         release_connection(conn)
