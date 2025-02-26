@@ -123,10 +123,27 @@ def load_and_prepare_data_from_db(start_block: int = None, end_block: int = None
         # Set block_number as index
         df = df.set_index('block_number')
         
-        # Calculate percentages
+        # Calculate percentages, handling zero denominators
         df['bot_tx_percentage'] = (df['bot_tx'] / df['total_tx']) * 100
         df['bot_gas_percentage'] = (df['bot_gas'] / df['total_gas']) * 100
-        df['bot_fee_percentage'] = (df['bot_fees'] / df['total_fees']) * 100
+        
+        # For fee percentage, skip blocks with zero total fees
+        df['bot_fee_percentage'] = 0.0  # Default value
+        mask = df['total_fees'] > 0  # Only calculate for blocks with non-zero fees
+        df.loc[mask, 'bot_fee_percentage'] = (df.loc[mask, 'bot_fees'] / df.loc[mask, 'total_fees']) * 100
+        
+        # Add debugging info
+        zero_total_tx = (df['total_tx'] == 0).sum()
+        zero_total_gas = (df['total_gas'] == 0).sum()
+        zero_total_fees = (df['total_fees'] == 0).sum()
+        
+        print("\nData preparation diagnostics:")
+        print(f"Total blocks loaded: {len(df)}")
+        print(f"Zero values - Total TX: {zero_total_tx}, Total Gas: {zero_total_gas}, Total Fees: {zero_total_fees}")
+        print(f"Blocks with zero fees will show 0% for bot fee percentage instead of NaN")
+        
+        if zero_total_fees > 0:
+            print(f"Found {zero_total_fees} blocks with zero total fees (these will show as 0% bot fee)")
         
         return df
     
@@ -174,10 +191,17 @@ def calculate_block_stats(df: pd.DataFrame) -> pd.DataFrame:
     
     return block_stats
 
-def plot_block_stats(block_stats: pd.DataFrame, output_path: str = 'block_stats.png', 
-                    window: int = 10, title_suffix: str = "", max_points: int = 1000,
+def plot_block_stats(block_stats: pd.DataFrame,
+                    output_path: str = 'block_stats.png',
+                    window: int = 10,
+                    title_suffix: str = "",
+                    max_points: int = 1000,
                     date: str = None):
-    """Create a visualization of block statistics with moving averages, downsampling if needed."""
+    """
+    Create a single visualization of block statistics with moving averages,
+    downsampling if needed. Plots three lines (Transaction %, Gas %, Fee %)
+    on one set of axes, all percentages on a [0,100] range.
+    """
     # Calculate moving averages
     ma_tx = block_stats['bot_tx_percentage'].rolling(window=window, center=True).mean()
     ma_gas = block_stats['bot_gas_percentage'].rolling(window=window, center=True).mean()
@@ -215,61 +239,47 @@ def plot_block_stats(block_stats: pd.DataFrame, output_path: str = 'block_stats.
         'lines.linewidth': 2.0,
     })
     
-    fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(10, 8))
+    fig, ax = plt.subplots(1, 1, figsize=(10, 6))
     
     # Convert index to numeric for plotting
     x = range(len(ma_tx))
     
-    # Plot transaction percentages
-    ax1.plot(x, ma_tx, 
-            label=f'Bot Transaction %', color='#ff7f0e', alpha=0.7)
-    ax1.set_title(f'Bot Transaction Percentage per Block{title_suffix}', pad=10)
-    ax1.set_ylabel('Percentage')
-    ax1.set_ylim(0, 100)
-    ax1.spines['top'].set_visible(False)
-    ax1.spines['right'].set_visible(False)
+    # Plot all three lines on the same axes
+    ax.plot(x, ma_tx, label='Bot Transaction %', color='#ff7f0e', alpha=0.8) # orange
+    ax.plot(x, ma_gas, label='Bot Gas %', color='#d62728', alpha=0.8) # red
+    ax.plot(x, ma_fee, label='Bot Fee %', color='#aec7e8', alpha=0.8) # blue
     
-    # Plot gas usage percentages
-    ax2.plot(x, ma_gas, 
-            label=f'Bot Gas Usage %', color='#2ca02c', alpha=0.7)
-    ax2.set_title(f'Bot Gas Usage Percentage per Block{title_suffix}', pad=10)
-    ax2.set_ylabel('Percentage')
-    ax2.set_ylim(0, 100)
-    ax2.spines['top'].set_visible(False)
-    ax2.spines['right'].set_visible(False)
+    # Title and axes
+    ax.set_title(f'Bot Activity Over Time{title_suffix}', pad=10, fontsize=13, fontweight='bold')
+    ax.set_ylabel('Percentage (%)')
+    ax.set_ylim(0, 100)
     
-    # Plot fee percentages
-    ax3.plot(x, ma_fee, 
-            label=f'Bot Fee %', color='#d62728', alpha=0.7)
-    ax3.set_title(f'Bot Fee Percentage per Block{title_suffix}', pad=10)
-    ax3.set_ylabel('Percentage')
-    ax3.set_xlabel('Block Number')
-    ax3.set_ylim(0, 100)
-    ax3.spines['top'].set_visible(False)
-    ax3.spines['right'].set_visible(False)
+    # Add a light grid
+    ax.grid(True, which='both', linestyle='--', alpha=0.2)
     
-    # Add a light horizontal grid to all plots
-    for ax in [ax1, ax2, ax3]:
-        ax.grid(True, axis='y', linestyle='--', alpha=0.2)
-        ax.legend(frameon=False)
+    # Create a legend
+    ax.legend(frameon=False)
     
-    # Add x-axis labels for a few key points, ensuring we include the min and max blocks
+    # Label the x-axis
+    ax.set_xlabel('Block Number')
+    
+    # Create ticks/labels for a few key points along the x-axis
     if len(x) > 0:
-        # Create evenly spaced ticks, but ensure first and last points are included
+        # Choose how many x-ticks to show (e.g., up to 5)
         num_ticks = min(5, len(x))
         
-        # Always include the first and last points
         if num_ticks >= 2:
-            tick_indices = [0]  # First point
+            tick_indices = [0]  # first point
             
-            # Add middle points if we have more than 2 ticks
             if num_ticks > 2:
-                middle_ticks = [int(i * (len(x) - 1) / (num_ticks - 1)) for i in range(1, num_ticks - 1)]
+                middle_ticks = [
+                    int(i * (len(x) - 1) / (num_ticks - 1)) 
+                    for i in range(1, num_ticks - 1)
+                ]
                 tick_indices.extend(middle_ticks)
             
-            tick_indices.append(len(x) - 1)  # Last point
+            tick_indices.append(len(x) - 1)  # last point
             
-            # Ensure we're showing the actual min and max block numbers in the dataset
             block_labels = []
             for i in tick_indices:
                 if i == 0:
@@ -277,26 +287,24 @@ def plot_block_stats(block_stats: pd.DataFrame, output_path: str = 'block_stats.
                 elif i == len(x) - 1:
                     block_labels.append(str(max_block))
                 else:
-                    block_labels.append(block_numbers[i])
+                    block_labels.append(str(block_numbers[i]))
             
-            for ax in [ax1, ax2, ax3]:
-                ax.set_xticks([x[i] for i in tick_indices])
-                ax.set_xticklabels(block_labels, rotation=45)
+            ax.set_xticks([i for i in tick_indices])
+            ax.set_xticklabels(block_labels, rotation=45)
     
-    # Add a note about the window size to the figure
+    # Add a note about the window size
     fig.text(0.02, 0.01, f"Moving average window: {window} blocks", fontsize=8, color='gray')
-    
     # Add a note about the actual block range
     fig.text(0.98, 0.01, f"Block range: {min_block} - {max_block}", fontsize=8, color='gray', ha='right')
-    
-    # Update title if we have a date
-    if date:
-        title_suffix = f" ({date})"
     
     plt.tight_layout()
     print(f"Saving plot to {output_path}...")
     plt.savefig(output_path, dpi=300, bbox_inches='tight')
     plt.close()
+    
+    # Optionally open the saved image file
+    # open_image(output_path)
+
 
 def print_summary_stats(block_stats: pd.DataFrame, date: str = None):
     """Print summary statistics for the block data."""
@@ -625,6 +633,9 @@ def plot_daily_averages(daily_df: pd.DataFrame, output_path: str = 'daily_averag
     print(f"Saving daily averages plot to {output_path}...")
     plt.savefig(output_path, dpi=300, bbox_inches='tight')
     plt.close()
+    
+    # Open the saved image file
+    open_image(output_path)
 
 def print_daily_summary(daily_df: pd.DataFrame):
     """Print summary of daily statistics."""
@@ -668,4 +679,34 @@ def print_daily_summary(daily_df: pd.DataFrame):
     print("Daily Averages:")
     print(f"Bot Transaction %: {daily_df['bot_tx_percentage'].mean():.2f}%")
     print(f"Bot Gas Usage %: {daily_df['bot_gas_percentage'].mean():.2f}%")
-    print(f"Bot Fee %: {daily_df['bot_fee_percentage'].mean():.2f}%") 
+    print(f"Bot Fee %: {daily_df['bot_fee_percentage'].mean():.2f}%")
+
+def open_image(image_path: str):
+    """
+    Open an image file with the default system viewer.
+    
+    Args:
+        image_path: Path to the image file
+    """
+    import platform
+    import subprocess
+    
+    try:
+        # Check if the file exists
+        if not os.path.exists(image_path):
+            print(f"Warning: Cannot open image - file not found: {image_path}")
+            return
+            
+        # Open the image with the default application based on the operating system
+        system = platform.system()
+        
+        if system == 'Darwin':  # macOS
+            subprocess.call(('open', image_path))
+        elif system == 'Windows':
+            os.startfile(image_path)
+        else:  # Linux and other Unix-like systems
+            subprocess.call(('xdg-open', image_path))
+            
+        print(f"Opened image: {image_path}")
+    except Exception as e:
+        print(f"Error opening image: {e}") 
