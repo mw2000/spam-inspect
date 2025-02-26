@@ -245,7 +245,7 @@ def plot_block_stats(block_stats: pd.DataFrame,
     x = range(len(ma_tx))
     
     # Plot all three lines on the same axes
-    ax.plot(x, ma_tx, label='Bot Transaction %', color='#ff7f0e', alpha=0.8) # orange
+    # ax.plot(x, ma_tx, label='Bot Transaction %', color='#ff7f0e', alpha=0.8) # orange
     ax.plot(x, ma_gas, label='Bot Gas %', color='#d62728', alpha=0.8) # red
     ax.plot(x, ma_fee, label='Bot Fee %', color='#aec7e8', alpha=0.8) # blue
     
