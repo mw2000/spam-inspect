@@ -1,38 +1,54 @@
 #!/usr/bin/env python3
 import os
 import psycopg2
-from psycopg2 import pool
 from psycopg2.extras import execute_values
 from utils.logger import setup_logger
 from utils.config import get_config
 
 logger = setup_logger('connection_factory')
 
-# Global connection pool
-_connection_pool = None
+def get_connection():
+    """Create a direct database connection"""
+    config = get_config()
+    
+    # Create a direct connection with SSL explicitly disabled
+    conn = psycopg2.connect(
+        host=config.get('pg_host', 'localhost'),
+        port=config.get('pg_port', 5432),
+        database=config.get('pg_database', 'block_cache'),
+        user=config.get('pg_user', 'postgres'),
+        password=config.get('pg_password', ''),
+        sslmode='disable'
+    )
+    
+    return conn
 
-def get_connection_pool():
-    """Get or create the connection pool"""
-    global _connection_pool
+def get_read_connection():
+    """Get a read-only connection"""
+    conn = get_connection()
     
-    if _connection_pool is None:
-        config = get_config()
-        
-        # Create connection pool
-        _connection_pool = pool.ThreadedConnectionPool(
-            minconn=config.get('pg_min_connections', 5),
-            maxconn=config.get('pg_max_connections', 20),
-            host=config.get('pg_host', 'localhost'),
-            port=config.get('pg_port', 5432),
-            database=config.get('pg_database', 'block_cache'),
-            user=config.get('pg_user', 'postgres'),
-            password=config.get('pg_password', ''),
-            sslmode='require'
-        )
-        
-        logger.info(f"Created PostgreSQL connection pool with {config.get('pg_min_connections', 5)}-{config.get('pg_max_connections', 20)} connections")
+    # Set read-only mode for this connection
+    with conn.cursor() as cursor:
+        cursor.execute("SET default_transaction_read_only = true")
+        conn.commit()
     
-    return _connection_pool
+    return conn
+
+def get_write_connection():
+    """Get a write connection"""
+    conn = get_connection()
+    
+    # Ensure we're in read-write mode
+    with conn.cursor() as cursor:
+        cursor.execute("SET default_transaction_read_only = false")
+        conn.commit()
+    
+    return conn
+
+def release_connection(conn):
+    """Close a connection"""
+    if conn is not None:
+        conn.close()
 
 def initialize_database():
     """Initialize database with all settings before multiprocessing starts"""
@@ -89,40 +105,7 @@ def initialize_database():
     finally:
         release_connection(conn)
 
-def get_read_connection():
-    """Get a read-only connection from the pool"""
-    pool = get_connection_pool()
-    conn = pool.getconn()
-    
-    # Set read-only mode for this connection
-    with conn.cursor() as cursor:
-        cursor.execute("SET default_transaction_read_only = true")
-        conn.commit()
-    
-    return conn
-
-def get_write_connection():
-    """Get a write connection from the pool"""
-    pool = get_connection_pool()
-    conn = pool.getconn()
-    
-    # Ensure we're in read-write mode
-    with conn.cursor() as cursor:
-        cursor.execute("SET default_transaction_read_only = false")
-        conn.commit()
-    
-    return conn
-
-def release_connection(conn):
-    """Return a connection to the pool"""
-    if conn is not None:
-        pool = get_connection_pool()
-        pool.putconn(conn)
-
 def close_all_connections():
-    """Close all connections in the pool"""
-    global _connection_pool
-    if _connection_pool is not None:
-        _connection_pool.closeall()
-        _connection_pool = None
-        logger.info("Closed all database connections") 
+    """Function kept for API compatibility"""
+    logger.info("close_all_connections called (no-op with direct connections)")
+    pass 
