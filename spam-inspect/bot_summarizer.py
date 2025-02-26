@@ -1,21 +1,33 @@
 #!/usr/bin/env python3
 import pandas as pd
-import sqlite3
 import argparse
 import os
-from utils.data_handler import init_db, DB_PATH
 from utils.logger import setup_logger
+from utils.connection_factory import get_read_connection, get_write_connection, release_connection
 from tqdm import tqdm
 
 logger = setup_logger('bot_summarizer')
 
-def summarize_bot_transactions(db_path: str = DB_PATH, start_block: int = None, end_block: int = None, 
+def create_indexes(conn):
+    """Create indexes to speed up queries if they don't exist."""
+    logger.info("Creating indexes if they don't exist...")
+    cursor = conn.cursor()
+    
+    # Create indexes for faster querying
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_tx_analysis_spam_block ON tx_analysis(is_spam, block_number)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_tx_analysis_to_address ON tx_analysis(to_address)")
+    
+    # Commit the changes
+    conn.commit()
+    cursor.close()
+    logger.info("Indexes created or already exist.")
+
+def summarize_bot_transactions(start_block: int = None, end_block: int = None, 
                               chunk_size: int = 100000, limit: int = None, output_dir: str = 'reports'):
     """
     Summarize bot transactions from the database within an optional block range.
     
     Args:
-        db_path: Path to the SQLite database file
         start_block: Optional starting block number for the analysis
         end_block: Optional ending block number for the analysis
         chunk_size: Number of blocks to process in each chunk
@@ -23,9 +35,12 @@ def summarize_bot_transactions(db_path: str = DB_PATH, start_block: int = None, 
         output_dir: Directory to save output files
     """
     # Initialize database connection
-    conn = init_db(db_path)
+    conn = get_write_connection()
     
     try:
+        # Create indexes to speed up queries
+        create_indexes(conn)
+        
         # Create output directory if it doesn't exist
         os.makedirs(output_dir, exist_ok=True)
         
@@ -34,11 +49,13 @@ def summarize_bot_transactions(db_path: str = DB_PATH, start_block: int = None, 
             cursor = conn.cursor()
             if start_block is None:
                 cursor.execute("SELECT MIN(block_number) FROM tx_analysis WHERE is_spam = 1")
-                start_block = cursor.fetchone()[0] or 0
+                result = cursor.fetchone()
+                start_block = result[0] if result and result[0] is not None else 0
             
             if end_block is None:
                 cursor.execute("SELECT MAX(block_number) FROM tx_analysis WHERE is_spam = 1")
-                end_block = cursor.fetchone()[0] or 0
+                result = cursor.fetchone()
+                end_block = result[0] if result and result[0] is not None else 0
             
             cursor.close()
         
@@ -49,26 +66,16 @@ def summarize_bot_transactions(db_path: str = DB_PATH, start_block: int = None, 
         
         logger.info(f"Analyzing bot transactions from block {start_block:,} to {end_block:,}")
         
-        # Count total transactions to process for progress tracking
-        cursor = conn.cursor()
-        count_query = """
-        SELECT COUNT(*) FROM tx_analysis 
-        WHERE is_spam = 1 
-        AND block_number BETWEEN ? AND ?
-        """
-        cursor.execute(count_query, (start_block, end_block))
-        total_transactions = cursor.fetchone()[0]
-        cursor.close()
-        
-        logger.info(f"Found {total_transactions:,} spam transactions to analyze")
+        # Skip the slow COUNT query - we don't actually need the exact count
+        # Just estimate based on block range for progress tracking
+        total_blocks = end_block - start_block + 1
+        num_chunks = (total_blocks + chunk_size - 1) // chunk_size  # Ceiling division
         
         # Process in chunks to avoid memory issues
         all_bot_data = {}  # {address: {'tx_count': count, 'gas_used': total_gas}}
         current_start = start_block
         
-        # Calculate number of chunks
-        total_blocks = end_block - start_block + 1
-        num_chunks = (total_blocks + chunk_size - 1) // chunk_size  # Ceiling division
+        logger.info(f"Processing {num_chunks:,} chunks of {chunk_size:,} blocks each")
         
         with tqdm(total=num_chunks, desc="Processing block chunks") as pbar:
             while current_start <= end_block:
@@ -79,18 +86,19 @@ def summarize_bot_transactions(db_path: str = DB_PATH, start_block: int = None, 
                 SELECT to_address, COUNT(*) as transaction_count, SUM(gas_used) as total_gas_used
                 FROM tx_analysis
                 WHERE is_spam = 1
-                AND block_number BETWEEN ? AND ?
+                AND block_number BETWEEN %s AND %s
                 GROUP BY to_address
                 """
                 
                 # Load chunk data
-                chunk_df = pd.read_sql_query(chunk_query, conn, params=(current_start, current_end))
+                cursor = conn.cursor()
+                cursor.execute(chunk_query, (current_start, current_end))
                 
-                # Merge with existing data
-                for _, row in chunk_df.iterrows():
-                    address = row['to_address']
-                    count = row['transaction_count']
-                    gas = row['total_gas_used']
+                # Process results
+                for row in cursor.fetchall():
+                    address = row[0]
+                    count = row[1]
+                    gas = row[2]
                     
                     if address in all_bot_data:
                         all_bot_data[address]['tx_count'] += count
@@ -98,6 +106,7 @@ def summarize_bot_transactions(db_path: str = DB_PATH, start_block: int = None, 
                     else:
                         all_bot_data[address] = {'tx_count': count, 'gas_used': gas}
                 
+                cursor.close()
                 current_start = current_end + 1
                 pbar.update(1)
         
@@ -188,13 +197,12 @@ def summarize_bot_transactions(db_path: str = DB_PATH, start_block: int = None, 
         print(f"Max Transactions by Single Bot: {max_transactions:,}")
         
     finally:
-        conn.close()
+        release_connection(conn)
 
 def main():
     parser = argparse.ArgumentParser(description="Summarize bot transactions from the database")
     parser.add_argument('-s', '--start', type=int, help='Starting block number for analysis')
     parser.add_argument('-e', '--end', type=int, help='Ending block number for analysis')
-    parser.add_argument('-d', '--db', default=DB_PATH, help=f'Path to SQLite database file (default: {DB_PATH})')
     parser.add_argument('-c', '--chunk-size', type=int, default=100000, 
                         help='Number of blocks to process in each chunk (default: 100,000)')
     parser.add_argument('-l', '--limit', type=int, help='Limit results to top N bots')
@@ -204,7 +212,6 @@ def main():
     args = parser.parse_args()
     
     summarize_bot_transactions(
-        args.db, 
         args.start, 
         args.end, 
         args.chunk_size,
