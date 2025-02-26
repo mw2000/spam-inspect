@@ -192,7 +192,7 @@ def fetch_and_store_block_data(block_number: int, RPC_URL: str, conn: sqlite3.Co
     store_block_data(conn, block_number, traces, receipts, block_txs, do_not_store)
     return traces, receipts, block_txs
 
-def find_or_fetch_block(block_number: int, RPC_URL: str, quiet: bool = False, do_not_store: bool = False, conn: sqlite3.Connection = None) -> Tuple[List[Trace], List[Receipt], Block]:
+def find_or_fetch_block(block_number: int, RPC_URL: str, quiet: bool = False, do_not_store: bool = False) -> Tuple[List[Trace], List[Receipt], Block]:
     """
     Checks the database for a block's data. If found, returns it; otherwise, fetches
     the block traces, receipts, and transactions from the RPC endpoint, stores them, and returns them.
@@ -202,15 +202,12 @@ def find_or_fetch_block(block_number: int, RPC_URL: str, quiet: bool = False, do
         RPC_URL: RPC endpoint URL
         quiet: Whether to suppress output
         do_not_store: Whether to not store the block in the database
-        conn: Optional existing database connection to reuse
     
     Returns:
         Tuple containing traces, receipts, and block data
     """
     # Create a new connection only if one wasn't provided
-    connection_provided = conn is not None
-    if not connection_provided:
-        conn = get_read_connection()
+    conn = get_read_connection()
         
     try:
         data = find_block_data(conn, block_number)
@@ -227,9 +224,7 @@ def find_or_fetch_block(block_number: int, RPC_URL: str, quiet: bool = False, do
             conn.close()
             return traces, receipts, block_txs
     finally:
-        # Only close the connection if we created it in this function
-        if not connection_provided:
-            conn.close()
+        conn.close()
 
 def optimize_db(conn: sqlite3.Connection) -> None:
     """

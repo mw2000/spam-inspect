@@ -45,7 +45,7 @@ class BlockAnalyzer:
         try:
             # Pass the database connection to find_or_fetch_block
             block_traces, self.block_receipts, self.block_txs = find_or_fetch_block(
-                block_number, self.rpc_url, self.quiet, self.do_not_store, self.db_conn
+                block_number, self.rpc_url, self.quiet, self.do_not_store
             )
             self._set_base_fee()
 
