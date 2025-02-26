@@ -8,6 +8,8 @@ from typing import List, Tuple, Optional
 from utils.types import Trace, Receipt, Block
 from utils.rpc import get_block_traces, get_block_receipts, get_block_with_txs
 from utils.logger import setup_logger
+from utils.connection_factory import get_read_connection, get_write_connection
+
 
 logger = setup_logger('data_handler')
 
@@ -208,10 +210,11 @@ def find_or_fetch_block(block_number: int, RPC_URL: str, quiet: bool = False, do
     # Create a new connection only if one wasn't provided
     connection_provided = conn is not None
     if not connection_provided:
-        conn = init_db()
+        conn = get_read_connection()
         
     try:
         data = find_block_data(conn, block_number)
+        conn.close()
         if data:
             if not quiet:
                 logger.info(f"Block {block_number} found in cache.")
@@ -219,7 +222,9 @@ def find_or_fetch_block(block_number: int, RPC_URL: str, quiet: bool = False, do
         else:
             if not quiet:
                 logger.info(f"Fetching block {block_number} data from RPC...")
+            conn = get_write_connection()
             traces, receipts, block_txs = fetch_and_store_block_data(block_number, RPC_URL, conn, do_not_store)
+            conn.close()
             return traces, receipts, block_txs
     finally:
         # Only close the connection if we created it in this function
@@ -293,7 +298,7 @@ def find_block_txs(conn: sqlite3.Connection, block_number: int) -> Optional[Bloc
         logger.error(f"Error retrieving block transactions for block {block_number}: {str(e)}")
         return None
 
-def store_tx_analysis(conn: sqlite3.Connection, block_number: int, analysis_results: List) -> None:
+def store_tx_analysis(block_number: int, analysis_results: List) -> None:
     """
     Store transaction analysis results in the database.
     
@@ -302,6 +307,7 @@ def store_tx_analysis(conn: sqlite3.Connection, block_number: int, analysis_resu
         block_number: Block number
         analysis_results: List of AnalysisResult objects
     """
+    conn = get_write_connection()
     try:
         c = conn.cursor()
         for analysis in analysis_results:
@@ -323,7 +329,9 @@ def store_tx_analysis(conn: sqlite3.Connection, block_number: int, analysis_resu
                 data['to']
             ))
         conn.commit()
+        conn.close()
     except Exception as e:
+        conn.close()
         logger.error(f"Error storing transaction analysis for block {block_number}: {str(e)}")
         raise
 

@@ -5,7 +5,7 @@ from utils.config import Config
 from utils.data_handler import find_or_fetch_block, store_tx_analysis, init_db
 from utils.types import CallInfo, Trace, TraceType, Receipt, TransactionFees, AnalysisResult
 from utils.logger import setup_logger
-
+from utils.connection_factory import get_read_connection, get_write_connection
 logger = setup_logger('block_analyzer')
 
 class BlockAnalyzer:
@@ -26,8 +26,6 @@ class BlockAnalyzer:
         self.save = save
         self.quiet = quiet
         self.do_not_store = do_not_store
-        # Initialize a single database connection for all database operations
-        self.db_conn = init_db()
 
     def analyze_block(self, block_number: int, config: Config = None) -> List[AnalysisResult]:
         """
@@ -105,7 +103,7 @@ class BlockAnalyzer:
         """
         try:
             # Use the existing connection
-            store_tx_analysis(self.db_conn, block_number, analyses)
+            store_tx_analysis(block_number, analyses)
             if not self.quiet:
                 self.logger.info(f"Saved {len(analyses)} transaction analyses to database for block {block_number}")
         except Exception as e:
