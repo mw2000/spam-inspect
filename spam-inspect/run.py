@@ -11,6 +11,7 @@ from stats.charts import analyze_stats
 from utils.config import get_config, get_rpc_urls, get_w3
 from utils.data_handler import init_db, find_block_data, fetch_and_store_block_data
 from utils.logger import setup_logger
+from utils.connection_factory import initialize_database, get_read_connection, get_write_connection
 
 logger = setup_logger('spam-inspect', 'INFO')
 
@@ -68,16 +69,21 @@ def backfill_blocks(start_block: int, end_block: int, config: dict) -> None:
 def backfill_block_wrapper(args):
     """Wrapper for backfill processing"""
     block_number, rpc_url = args
-    conn = init_db()
+    conn = get_read_connection()  # Use read connection for checking
     
     try:
         if find_block_data(conn, block_number):
             return (block_number, False, "already cached")
         
+        # Switch to write connection for storing
+        conn.close()
+        conn = get_write_connection()
         fetch_and_store_block_data(block_number, rpc_url, conn)
         return (block_number, True, None)
     except Exception as e:
         return (block_number, False, str(e))
+    finally:
+        conn.close()
 
 def process_block_batch(start_block: int, end_block: int, config: dict, save: bool = True) -> None:
     """Process a range of blocks concurrently, optimized for data processing and saving"""
@@ -157,6 +163,9 @@ def main():
     stats_parser.add_argument('-w', '--window', type=int, help='Moving average window size (auto-calculated if not specified)')
     stats_parser.add_argument('-o', '--output', type=str, default='block_stats.png', 
                             help='Path to output chart image file')
+    stats_parser.add_argument('-d', '--daily', action='store_true', help='Generate daily statistics')
+    stats_parser.add_argument('-m', '--mapping_csv', type=str, help='Path to block date mapping CSV file')
+    stats_parser.add_argument('-od', '--output_dir', type=str, help='Output directory for daily statistics')
     
     # Ranges parser
     subparsers.add_parser('ranges', help='Show available block ranges in the database')
@@ -200,18 +209,27 @@ def main():
             return
         process_block_batch(args.start_block, args.end_block, config, args.save)
     elif args.command == 'stats':
-        output_path = args.output
-        window = args.window if args.window is not None else None
+        if args.start_block > args.end_block:
+            logger.error("Error: start_block must be less than or equal to end_block")
+            return
+        
+        # Set default values for optional parameters
+        output_dir = args.output_dir if args.output_dir is not None else 'daily_stats'
+        mapping_csv = args.mapping_csv if args.mapping_csv is not None else 'block_date_mapping.csv'
         
         analyze_stats(
-            window=window,
+            window=args.window,
             start_block=args.start_block, 
             end_block=args.end_block,
-            output_path=output_path
+            output_path=args.output,
+            daily=args.daily,
+            mapping_csv=mapping_csv,
+            output_dir=output_dir
         )
     elif args.command == 'ranges':
         from utils.block_ranges import print_block_ranges
         print_block_ranges()
 
 if __name__ == "__main__":
+    initialize_database()
     main()
