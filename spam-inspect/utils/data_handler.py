@@ -3,10 +3,10 @@ import json
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Union
 import psycopg2
 from psycopg2.extras import execute_values
-from utils.types import Trace, Receipt, Block
+from utils.types import Trace, Receipt, Block, AnalysisResult, TransactionFees
 from utils.rpc import get_block_traces, get_block_receipts, get_block_with_txs
 from utils.logger import setup_logger
 from utils.connection_factory import get_read_connection, get_write_connection, release_connection
@@ -314,7 +314,7 @@ def store_tx_analysis(block_number: int, analysis_results: List) -> None:
     finally:
         release_connection(conn)
 
-def get_tx_analysis(conn, block_number: int = None, tx_hash: str = None, is_spam: bool = None) -> List[dict]:
+def get_tx_analysis(conn, block_number: int = None, tx_hash: str = None, is_spam: bool = None) -> List[AnalysisResult]:
     """
     Retrieve transaction analysis results from the database.
     
@@ -325,7 +325,7 @@ def get_tx_analysis(conn, block_number: int = None, tx_hash: str = None, is_spam
         is_spam: Optional spam filter (True/False)
         
     Returns:
-        List of dictionaries containing transaction analysis data
+        List of AnalysisResult objects containing transaction analysis data
     """
     try:
         with conn.cursor() as cursor:
@@ -349,10 +349,28 @@ def get_tx_analysis(conn, block_number: int = None, tx_hash: str = None, is_spam
             results = []
             
             for row in cursor.fetchall():
-                # Convert integer is_spam back to boolean
-                result = dict(zip(columns, row))
-                result['is_spam'] = bool(result['is_spam'])
-                results.append(result)
+                record = dict(zip(columns, row))
+                record['is_spam'] = bool(record['is_spam'])
+                
+                # Convert database record to AnalysisResult object
+                fee_details = TransactionFees(
+                    base_fee_paid=record['base_fee_paid'],
+                    priority_fee_paid=record['priority_fee_paid'],
+                    l1_fee=record['l1_fee']
+                )
+                
+                analysis_result = AnalysisResult(
+                    tx_hash=record['tx_hash'],
+                    is_spam=record['is_spam'],
+                    gas_used=record['gas_used'],
+                    from_address=record['from_address'],
+                    to_address=record['to_address'],
+                    fee_details=fee_details,
+                    unknown_calls=None,  # Not stored in database
+                    selector_counts=None  # Not stored in database
+                )
+                
+                results.append(analysis_result)
                 
             return results
     except Exception as e:
