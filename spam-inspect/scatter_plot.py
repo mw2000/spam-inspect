@@ -33,68 +33,20 @@ def process_block_batch(batch_range: Tuple[int, int], config: Config) -> Dict[st
     try:
         print(f"Worker processing blocks {batch_start} to {batch_end}...")
         
-        # Fetch transaction analyses for the batch
-        batch_tx_analyses = {}
+        # Fetch and use transaction analyses directly for all blocks in the batch
         for block_number in range(batch_start, batch_end + 1):
             tx_analyses = get_tx_analysis(conn, block_number=block_number)
-            for tx_info in tx_analyses:
-                batch_tx_analyses[tx_info['tx_hash']] = tx_info
-        
-        # Process each block in the batch
-        for block_number in range(batch_start, batch_end + 1):
-            # Fetch block data
-            rpc_url = config["non_prod_rpc"]
-            try:
-                block_traces, block_receipts, block_txs = find_or_fetch_block(
-                    block_number, rpc_url, quiet=True
-                )
-            except Exception as e:
-                print(f"Error fetching block {block_number}: {e}")
-                continue
-
-            # Index transactions in this block
-            for tx in block_txs.transactions:
-                tx_hash = tx['hash']
-                batch_txs[tx_hash] = {
-                    'tx_hash': tx_hash,
-                    'from_address': tx['from'],
-                    'to_address': tx.get('to', 'Contract Creation'),
-                    'gas_used': None,
-                    'total_fee': None,
-                    'is_spam': False,
+            
+            # Directly convert each AnalysisResult to our required format
+            for analysis in tx_analyses:
+                batch_txs[analysis.tx_hash] = {
+                    'tx_hash': analysis.tx_hash,
+                    'from_address': analysis.from_address,
+                    'to_address': analysis.to_address,
+                    'gas_used': analysis.gas_used,
+                    'total_fee': analysis.total_fee,  # Using property accessor
+                    'is_spam': analysis.is_spam
                 }
-
-            # Fill gas_used from receipts
-            for receipt in block_receipts:
-                tx_hash = receipt.transactionHash
-                if tx_hash in batch_txs:
-                    batch_txs[tx_hash]['gas_used'] = receipt.gasUsed
-
-            # Update spam/fee data from analyses
-            for tx_hash, tx_data in list(batch_txs.items()):
-                if tx_hash in batch_tx_analyses:
-                    tx_info = batch_tx_analyses[tx_hash]
-                    tx_data['is_spam'] = tx_info['is_spam']
-                    tx_data['total_fee'] = (
-                        tx_info['base_fee_paid']
-                        + tx_info['priority_fee_paid']
-                        + tx_info['l1_fee']
-                    )
-
-            # Calculate missing fees
-            analyzer = BlockAnalyzer(config=config, quiet=True)
-            analyzer.block_receipts = block_receipts
-            analyzer.block_txs = block_txs
-            analyzer._set_base_fee()
-
-            for tx_hash, tx_data in list(batch_txs.items()):
-                if tx_data['total_fee'] is None and tx_data['gas_used'] is not None:
-                    try:
-                        fee_details = analyzer._get_tx_fee(tx_hash, tx_data['gas_used'])
-                        tx_data['total_fee'] = fee_details.total_fee
-                    except Exception as e:
-                        print(f"Error calculating fee for {tx_hash}: {e}")
-                        tx_data['total_fee'] = 0
         
         return batch_txs
     
@@ -327,10 +279,62 @@ def create_gas_fee_scatter_plot_range(start_block: int, end_block: int, config: 
     main_legend = ax.legend(loc='upper right', fontsize=11, framealpha=0.9, edgecolor='black')
 
     # -------------------------------------------------------
-    # 7. (Optional) Bubble-Size Legend
+    # 7. Dynamically choose reference sizes for the legend
     # -------------------------------------------------------
-    # We'll show 3 reference sizes (10, 100, 1000 TXs), for example
-    sizes_for_legend = [10, 100, 1000, 100000]
+    # Analyze the actual transaction count distribution
+    all_tx_counts = []
+    if not bot_df.empty:
+        all_tx_counts.extend(bot_df['tx_count'].tolist())
+    if not non_bot_df.empty:
+        all_tx_counts.extend(non_bot_df['tx_count'].tolist())
+    
+    if all_tx_counts:
+        # Calculate the actual min and max tx counts
+        min_tx = min(all_tx_counts)
+        max_tx = max(all_tx_counts)
+        
+        # Choose 3-4 reference sizes that span the range in a log scale
+        # Always include the min_tx_threshold as the first size
+        sizes_for_legend = [min_tx_threshold]
+        
+        if max_tx > min_tx_threshold:
+            # Calculate potential intermediate points on a log scale
+            if max_tx > 10 * min_tx_threshold:
+                # For ranges spanning multiple orders of magnitude
+                log_min = np.log10(min_tx_threshold)
+                log_max = np.log10(max_tx)
+                
+                # Choose 2-3 points between min and max on a log scale
+                num_points = 3 if log_max - log_min > 2 else 2
+                
+                for i in range(1, num_points):
+                    # Calculate intermediate points and round to nice numbers
+                    log_val = log_min + (i * (log_max - log_min) / num_points)
+                    val = 10 ** log_val
+                    
+                    # Round to a nice number (nearest power of 10 or 5*power of 10)
+                    magnitude = 10 ** int(np.log10(val))
+                    if val < 2 * magnitude:
+                        nice_val = magnitude
+                    elif val < 5 * magnitude:
+                        nice_val = 2 * magnitude
+                    else:
+                        nice_val = 5 * magnitude
+                    
+                    sizes_for_legend.append(int(nice_val))
+            else:
+                # For smaller ranges, just add one intermediate point
+                sizes_for_legend.append(int((min_tx_threshold + max_tx) / 2))
+            
+            # Add the maximum as the last reference size
+            sizes_for_legend.append(int(max_tx))
+        
+        # Remove duplicates and sort
+        sizes_for_legend = sorted(list(set(sizes_for_legend)))
+    else:
+        # Fallback if no transaction data
+        sizes_for_legend = [10, 100, 1000]
+    
     size_handles = []
     size_labels = []
     for val in sizes_for_legend:
