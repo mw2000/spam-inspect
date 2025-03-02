@@ -2,9 +2,17 @@
 import pandas as pd
 import argparse
 import os
+from tqdm import tqdm
+
+# Import path setup first to ensure proper imports
+from common.path_setup import setup_path
+setup_path()
+
+# Import from common modules
+from common.chart_args import setup_common_args, parse_args
+
 from utils.logger import setup_logger
 from utils.connection_factory import get_read_connection, release_connection
-from tqdm import tqdm
 
 logger = setup_logger('bot_summarizer')
 
@@ -197,23 +205,22 @@ def summarize_bot_transactions(start_block: int = None, end_block: int = None,
         release_connection(conn)
 
 def main():
-    parser = argparse.ArgumentParser(description="Summarize bot transactions from the database")
-    parser.add_argument('-s', '--start', type=int, help='Starting block number for analysis')
-    parser.add_argument('-e', '--end', type=int, help='Ending block number for analysis')
-    parser.add_argument('-c', '--chunk-size', type=int, default=100000, 
-                        help='Number of blocks to process in each chunk (default: 100,000)')
-    parser.add_argument('-l', '--limit', type=int, help='Limit results to top N bots')
-    parser.add_argument('-o', '--output-dir', default='reports', 
-                        help='Directory to save output files (default: reports)')
+    # Set up argument parser
+    parser = setup_common_args('Summarize bot transactions from the database.')
+
+    parser.add_argument('--limit', type=int, default=None, 
+                        help='Limit results to top N bots')   
     
-    args = parser.parse_args()
+    # Parse arguments
+    args_dict = parse_args(parser, 'bots.csv')
     
+    # Run the summarizer
     summarize_bot_transactions(
-        args.start, 
-        args.end, 
-        args.chunk_size,
-        args.limit,
-        args.output_dir
+        start_block=args_dict['start'],
+        end_block=args_dict['end'],
+        chunk_size=args_dict.get('chunk_size', 100000),
+        limit=args_dict.get('limit'),
+        output_dir=args_dict['output']
     )
 
 if __name__ == "__main__":
