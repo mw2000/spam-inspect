@@ -7,6 +7,7 @@ from typing import List, Dict, Tuple, Optional, Any, Union
 import psycopg2
 import concurrent.futures
 import time
+from collections import defaultdict
 
 # Import from parent directory
 from utils.connection_factory import get_read_connection, release_connection
@@ -192,6 +193,84 @@ def downsample_dataframe(df: pd.DataFrame, max_points: int = 1000,
     sample_step = len(df) // max_points
     return df.iloc[::sample_step].reset_index(drop=True)
 
+def get_transaction_details_by_block(
+    conn, 
+    start_block: Optional[int] = None, 
+    end_block: Optional[int] = None,
+    bot_addresses: Optional[List[str]] = None
+) -> Dict[int, List[Dict]]:
+    """
+    Get transaction details organized by block number.
+    
+    Args:
+        conn: Database connection
+        start_block: Optional starting block number
+        end_block: Optional ending block number
+        bot_addresses: Optional list of bot addresses to filter by
+        
+    Returns:
+        Dictionary mapping block numbers to lists of transaction details
+    """
+    # Build query conditions
+    where_clause, params = build_block_range_condition(start_block, end_block)
+    
+    # Add bot address filter if provided
+    if bot_addresses:
+        if where_clause:
+            where_clause += " AND to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
+        else:
+            where_clause = "WHERE to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
+        params.extend(bot_addresses)
+    
+    # Query for transaction details
+    query = f"""
+        SELECT 
+            tx_hash,
+            block_number,
+            is_spam,
+            gas_used,
+            base_fee_paid,
+            priority_fee_paid,
+            l1_fee,
+            from_address,
+            to_address
+        FROM tx_analysis
+        {where_clause}
+        ORDER BY block_number
+    """
+    
+    tx_results = execute_query_with_params(query, tuple(params), conn)
+    
+    # Process results
+    transaction_details_by_block = defaultdict(list)
+    for row in tx_results:
+        tx_hash, block_number, is_spam, gas_used, base_fee_paid, priority_fee_paid, l1_fee, from_address, to_address = row
+        
+        # Calculate total fee
+        total_fee = 0
+        if base_fee_paid is not None:
+            total_fee += float(base_fee_paid)
+        if priority_fee_paid is not None:
+            total_fee += float(priority_fee_paid)
+        if l1_fee is not None:
+            total_fee += float(l1_fee)
+        
+        # Add transaction details to the block
+        transaction_details_by_block[block_number].append({
+            'tx_hash': tx_hash,
+            'block_number': block_number,
+            'is_spam': bool(is_spam),
+            'gas_used': gas_used,
+            'base_fee_paid': float(base_fee_paid or 0),
+            'priority_fee_paid': float(priority_fee_paid or 0),
+            'l1_fee': float(l1_fee or 0),
+            'total_fee': total_fee,
+            'from_address': from_address,
+            'to_address': to_address
+        })
+    
+    return dict(transaction_details_by_block)
+
 def get_comprehensive_data(
     start_block: Optional[int] = None,
     end_block: Optional[int] = None,
@@ -223,7 +302,7 @@ def get_comprehensive_data(
             'block_stats': Dict mapping block numbers to block statistics,
             'block_variables': Dict mapping block numbers to gas limits and base fees,
             'bot_transactions': Dict mapping block numbers to bot transaction data,
-            'transaction_details': Dict mapping tx hashes to detailed transaction data
+            'transaction_details': Dict mapping block numbers to lists of transaction details
         }
     """
     close_conn = False
@@ -383,52 +462,7 @@ def get_comprehensive_data(
         
         # Get detailed transaction data if requested
         if include_transaction_details:
-            # Build query conditions
-            where_clause, params = build_block_range_condition(start_block, end_block)
-            
-            # Add bot address filter if provided
-            if bot_addresses:
-                if where_clause:
-                    where_clause += " AND to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-                else:
-                    where_clause = "WHERE to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-                params.extend(bot_addresses)
-            
-            # Query for transaction details
-            query = f"""
-                SELECT 
-                    tx_hash,
-                    block_number,
-                    is_spam,
-                    gas_used,
-                    base_fee_paid,
-                    priority_fee_paid,
-                    l1_fee,
-                    from_address,
-                    to_address
-                FROM tx_analysis
-                {where_clause}
-            """
-            
-            tx_results = execute_query_with_params(query, tuple(params), conn)
-            
-            # Process results
-            transaction_details = {}
-            for row in tx_results:
-                tx_hash = row[0]
-                transaction_details[tx_hash] = {
-                    'tx_hash': tx_hash,
-                    'block_number': row[1],
-                    'is_spam': bool(row[2]),
-                    'gas_used': row[3],
-                    'base_fee_paid': float(row[4] or 0),
-                    'priority_fee_paid': float(row[5] or 0),
-                    'l1_fee': float(row[6] or 0),
-                    'total_fee': float(row[4] or 0) + float(row[5] or 0) + float(row[6] or 0),
-                    'from_address': row[7],
-                    'to_address': row[8]
-                }
-            
+            transaction_details = get_transaction_details_by_block(conn, start_block, end_block, bot_addresses)
             result['transaction_details'] = transaction_details
         
         return result
@@ -444,7 +478,8 @@ def get_comprehensive_dataframe(
     include_bot_metrics: bool = True,
     include_da_metrics: bool = False,
     include_block_variables: bool = True,
-    max_points: int = 1000
+    include_transaction_details: bool = False,
+    max_points: Optional[int] = 1000
 ) -> pd.DataFrame:
     """
     Get a comprehensive DataFrame with all block and transaction metrics.
@@ -456,6 +491,7 @@ def get_comprehensive_dataframe(
         include_bot_metrics: Whether to include bot-related metrics
         include_da_metrics: Whether to include data availability metrics
         include_block_variables: Whether to include block variables (gas limit, base fee)
+        include_transaction_details: Whether to include detailed transaction data
         max_points: Maximum number of points to include (for downsampling)
         
     Returns:
@@ -468,13 +504,15 @@ def get_comprehensive_dataframe(
         include_spam_metrics=include_spam_metrics,
         include_bot_metrics=include_bot_metrics,
         include_da_metrics=include_da_metrics,
-        include_block_variables=include_block_variables
+        include_block_variables=include_block_variables,
+        include_transaction_details=include_transaction_details
     )
     
     # Extract components
     block_stats = data.get('block_stats', {})
     block_variables = data.get('block_variables', {})
     bot_transactions = data.get('bot_transactions', {})
+    transaction_details = data.get('transaction_details', {})
     
     if not block_stats:
         logger.warning("No blocks with transaction data found in the specified range.")
@@ -541,6 +579,10 @@ def get_comprehensive_dataframe(
                     if stats['all_tx_da_size'] > 0 else 0
             })
         
+        # Add transaction details if included
+        if include_transaction_details and block_num in transaction_details:
+            row['tx_details'] = transaction_details[block_num]
+        
         rows.append(row)
     
     # Create DataFrame
@@ -550,9 +592,15 @@ def get_comprehensive_dataframe(
     if not df.empty:
         df = df.sort_values('block_number').reset_index(drop=True)
     
-    # Downsample if needed
-    if len(df) > max_points:
-        sample_step = len(df) // max_points
-        df = df.iloc[::sample_step].reset_index(drop=True)
+    if max_points is not None and len(df) > max_points:
+        # Downsample if needed
+        if len(df) > max_points:
+            # If we have transaction details, we need to preserve them during downsampling
+            if include_transaction_details:
+                preserve_columns = ['tx_details']
+                return downsample_dataframe(df, max_points, preserve_columns)
+            else:
+                sample_step = len(df) // max_points
+                df = df.iloc[::sample_step].reset_index(drop=True)
     
     return df 
