@@ -293,17 +293,21 @@ def main():
     # Parse arguments
     args_dict = parse_args(parser, 'block_fullness.png')
     
-    
     # Get block range
     start_block, end_block = get_block_range(args_dict)
+    
+    # Generate scatter output path by modifying the main output path
+    output_path = args_dict['output']
+    base_name, extension = os.path.splitext(output_path)
+    scatter_output_path = f"{base_name}_scatter{extension}"
     
     # Run analysis
     analyze_block_fullness(
         start_block=start_block,
         end_block=end_block,
         window=args_dict.get('window', 50),
-        output_path=args_dict['output'],
-        scatter_output_path=args_dict['output'],
+        output_path=output_path,
+        scatter_output_path=scatter_output_path,
         max_points=args_dict.get('max_points', 1000)
     )
 

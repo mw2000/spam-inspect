@@ -271,6 +271,193 @@ def get_transaction_details_by_block(
     
     return dict(transaction_details_by_block)
 
+def get_da_metrics(conn, block_numbers: List[int]) -> Dict[int, Dict]:
+    """
+    Get data availability metrics for a list of block numbers.
+    
+    Args:
+        conn: Database connection
+        block_numbers: List of block numbers to get DA metrics for
+        
+    Returns:
+        Dictionary mapping block numbers to DA metrics
+    """
+    if not block_numbers:
+        return {}
+        
+    # Create placeholders for the IN clause
+    placeholders = ','.join(['%s'] * len(block_numbers))
+    
+    # Query for DA metrics
+    da_query = f"""
+        SELECT 
+            block_number,
+            all_tx_da_size,
+            total_individual_da_size,
+            collective_impact
+        FROM block_da
+        WHERE block_number IN ({placeholders})
+    """
+    
+    da_results = execute_query_with_params(da_query, block_numbers, conn)
+    
+    # Process results
+    da_metrics = {}
+    for row in da_results:
+        block_num = row[0]
+        da_metrics[block_num] = {
+            'all_tx_da_size': row[1],
+            'total_individual_da_size': row[2],
+            'collective_impact': row[3]
+        }
+    
+    return da_metrics
+
+def get_bot_transaction_metrics(
+    conn, 
+    start_block: Optional[int] = None, 
+    end_block: Optional[int] = None,
+    bot_addresses: Optional[List[str]] = None
+) -> Dict[int, Dict]:
+    """
+    Get bot transaction metrics organized by block number.
+    
+    Args:
+        conn: Database connection
+        start_block: Optional starting block number
+        end_block: Optional ending block number
+        bot_addresses: Optional list of bot addresses to filter by
+        
+    Returns:
+        Dictionary mapping block numbers to bot transaction metrics
+    """
+    # Build query conditions
+    where_clause, params = build_block_range_condition(start_block, end_block)
+    
+    # Add bot address filter if provided
+    if bot_addresses:
+        if where_clause:
+            where_clause += " AND to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
+        else:
+            where_clause = "WHERE to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
+        params.extend(bot_addresses)
+    
+    # Query for bot transactions
+    query = f"""
+        SELECT 
+            block_number,
+            SUM(CASE WHEN is_spam = 1 THEN 1 ELSE 0 END) AS bot_tx_count,
+            SUM(CASE WHEN is_spam = 1 THEN gas_used ELSE 0 END) AS bot_gas,
+            SUM(CASE WHEN is_spam = 1 THEN base_fee_paid ELSE 0 END) AS bot_base_fees,
+            SUM(CASE WHEN is_spam = 1 THEN priority_fee_paid ELSE 0 END) AS bot_priority_fees,
+            SUM(CASE WHEN is_spam = 1 THEN l1_fee ELSE 0 END) AS bot_l1_fees,
+            SUM(CASE WHEN is_spam = 1 THEN base_fee_paid + priority_fee_paid + l1_fee ELSE 0 END) AS bot_fees
+        FROM tx_analysis
+        {where_clause}
+        GROUP BY block_number
+    """
+    
+    bot_results = execute_query_with_params(query, tuple(params), conn)
+    
+    # Process results
+    bot_transactions = {}
+    for row in bot_results:
+        block_num = row[0]
+        bot_transactions[block_num] = {
+            'bot_tx_count': row[1],
+            'bot_gas': float(row[2] or 0),
+            'bot_base_fees': float(row[3] or 0),
+            'bot_priority_fees': float(row[4] or 0),
+            'bot_l1_fees': float(row[5] or 0),
+            'bot_fees': float(row[6] or 0)
+        }
+    
+    return bot_transactions
+
+def get_block_statistics(
+    conn, 
+    start_block: Optional[int] = None, 
+    end_block: Optional[int] = None,
+    include_spam_metrics: bool = True
+) -> Dict[int, Dict]:
+    """
+    Get block-level statistics from the database.
+    
+    Args:
+        conn: Database connection
+        start_block: Optional starting block number
+        end_block: Optional ending block number
+        include_spam_metrics: Whether to include spam-related metrics
+        
+    Returns:
+        Dictionary mapping block numbers to block statistics
+    """
+    # Build query conditions
+    where_clause, params = build_block_range_condition(start_block, end_block)
+    
+    # Prepare the query for block statistics
+    select_clause = """
+        SELECT 
+            block_number,
+            COUNT(*) AS total_txs,
+            SUM(gas_used) AS total_gas,
+            SUM(base_fee_paid) AS total_base_fees,
+            SUM(priority_fee_paid) AS total_priority_fees,
+            SUM(l1_fee) AS total_l1_fees,
+            SUM(base_fee_paid + priority_fee_paid + l1_fee) AS total_fees
+    """
+    
+    # Add spam metrics if requested
+    if include_spam_metrics:
+        select_clause += """,
+            SUM(CASE WHEN is_spam = 1 THEN 1 ELSE 0 END) AS spam_txs,
+            SUM(CASE WHEN is_spam = 1 THEN gas_used ELSE 0 END) AS spam_gas,
+            SUM(CASE WHEN is_spam = 1 THEN base_fee_paid ELSE 0 END) AS spam_base_fees,
+            SUM(CASE WHEN is_spam = 1 THEN priority_fee_paid ELSE 0 END) AS spam_priority_fees,
+            SUM(CASE WHEN is_spam = 1 THEN l1_fee ELSE 0 END) AS spam_l1_fees,
+            SUM(CASE WHEN is_spam = 1 THEN base_fee_paid + priority_fee_paid + l1_fee ELSE 0 END) AS spam_fees
+        """
+    
+    # Complete the query
+    query = f"""
+        {select_clause}
+        FROM tx_analysis
+        {where_clause}
+        GROUP BY block_number
+        ORDER BY block_number
+    """
+    
+    # Execute the query
+    results = execute_query_with_params(query, tuple(params) if params else None, conn)
+    
+    # Process results for block stats
+    block_stats = {}
+    for row in results:
+        block_num = row[0]
+        stats = {
+            'total_txs': row[1],
+            'total_gas': float(row[2] or 0),
+            'total_base_fees': float(row[3] or 0),
+            'total_priority_fees': float(row[4] or 0),
+            'total_l1_fees': float(row[5] or 0),
+            'total_fees': float(row[6] or 0)
+        }
+        
+        # Add spam metrics if included
+        if include_spam_metrics:
+            stats.update({
+                'spam_txs': row[7],
+                'spam_gas': float(row[8] or 0),
+                'spam_base_fees': float(row[9] or 0),
+                'spam_priority_fees': float(row[10] or 0),
+                'spam_l1_fees': float(row[11] or 0),
+                'spam_fees': float(row[12] or 0)
+            })
+        
+        block_stats[block_num] = stats
+    
+    return block_stats
+
 def get_comprehensive_data(
     start_block: Optional[int] = None,
     end_block: Optional[int] = None,
@@ -313,70 +500,8 @@ def get_comprehensive_data(
     try:
         result = {}
         
-        # Build query conditions for block stats
-        where_clause, params = build_block_range_condition(start_block, end_block)
-        
-        # Prepare the query for block statistics
-        select_clause = """
-            SELECT 
-                block_number,
-                COUNT(*) AS total_txs,
-                SUM(gas_used) AS total_gas,
-                SUM(base_fee_paid) AS total_base_fees,
-                SUM(priority_fee_paid) AS total_priority_fees,
-                SUM(l1_fee) AS total_l1_fees,
-                SUM(base_fee_paid + priority_fee_paid + l1_fee) AS total_fees
-        """
-        
-        # Add spam metrics if requested
-        if include_spam_metrics:
-            select_clause += """,
-                SUM(CASE WHEN is_spam = 1 THEN 1 ELSE 0 END) AS spam_txs,
-                SUM(CASE WHEN is_spam = 1 THEN gas_used ELSE 0 END) AS spam_gas,
-                SUM(CASE WHEN is_spam = 1 THEN base_fee_paid ELSE 0 END) AS spam_base_fees,
-                SUM(CASE WHEN is_spam = 1 THEN priority_fee_paid ELSE 0 END) AS spam_priority_fees,
-                SUM(CASE WHEN is_spam = 1 THEN l1_fee ELSE 0 END) AS spam_l1_fees,
-                SUM(CASE WHEN is_spam = 1 THEN base_fee_paid + priority_fee_paid + l1_fee ELSE 0 END) AS spam_fees
-            """
-        
-        # Complete the query
-        query = f"""
-            {select_clause}
-            FROM tx_analysis
-            {where_clause}
-            GROUP BY block_number
-            ORDER BY block_number
-        """
-        
-        # Execute the query
-        results = execute_query_with_params(query, tuple(params), conn)
-        
-        # Process results for block stats
-        block_stats = {}
-        for row in results:
-            block_num = row[0]
-            stats = {
-                'total_txs': row[1],
-                'total_gas': float(row[2] or 0),
-                'total_base_fees': float(row[3] or 0),
-                'total_priority_fees': float(row[4] or 0),
-                'total_l1_fees': float(row[5] or 0),
-                'total_fees': float(row[6] or 0)
-            }
-            
-            # Add spam metrics if included
-            if include_spam_metrics:
-                stats.update({
-                    'spam_txs': row[7],
-                    'spam_gas': float(row[8] or 0),
-                    'spam_base_fees': float(row[9] or 0),
-                    'spam_priority_fees': float(row[10] or 0),
-                    'spam_l1_fees': float(row[11] or 0),
-                    'spam_fees': float(row[12] or 0)
-                })
-            
-            block_stats[block_num] = stats
-        
+        # Get block statistics
+        block_stats = get_block_statistics(conn, start_block, end_block, include_spam_metrics)
         result['block_stats'] = block_stats
         
         # Get block numbers from the stats
@@ -384,31 +509,12 @@ def get_comprehensive_data(
         
         # Get DA metrics if requested
         if include_da_metrics and block_numbers:
-            # Create placeholders for the IN clause
-            placeholders = ','.join(['%s'] * len(block_numbers))
-            
-            # Query for DA metrics
-            da_query = f"""
-                SELECT 
-                    block_number,
-                    all_tx_da_size,
-                    total_individual_da_size,
-                    collective_impact
-                FROM block_da
-                WHERE block_number IN ({placeholders})
-            """
-            
-            da_results = execute_query_with_params(da_query, block_numbers, conn)
+            da_metrics = get_da_metrics(conn, block_numbers)
             
             # Add DA metrics to block stats
-            for row in da_results:
-                block_num = row[0]
+            for block_num, metrics in da_metrics.items():
                 if block_num in block_stats:
-                    block_stats[block_num].update({
-                        'all_tx_da_size': row[1],
-                        'total_individual_da_size': row[2],
-                        'collective_impact': row[3]
-                    })
+                    block_stats[block_num].update(metrics)
         
         # Get block variables if requested
         if include_block_variables and block_numbers:
@@ -417,47 +523,7 @@ def get_comprehensive_data(
         
         # Get bot transactions if requested
         if include_bot_metrics:
-            # Build query conditions
-            where_clause, params = build_block_range_condition(start_block, end_block)
-            
-            # Add bot address filter if provided
-            if bot_addresses:
-                if where_clause:
-                    where_clause += " AND to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-                else:
-                    where_clause = "WHERE to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-                params.extend(bot_addresses)
-            
-            # Query for bot transactions
-            query = f"""
-                SELECT 
-                    block_number,
-                    SUM(CASE WHEN is_spam = 1 THEN 1 ELSE 0 END) AS bot_tx_count,
-                    SUM(CASE WHEN is_spam = 1 THEN gas_used ELSE 0 END) AS bot_gas,
-                    SUM(CASE WHEN is_spam = 1 THEN base_fee_paid ELSE 0 END) AS bot_base_fees,
-                    SUM(CASE WHEN is_spam = 1 THEN priority_fee_paid ELSE 0 END) AS bot_priority_fees,
-                    SUM(CASE WHEN is_spam = 1 THEN l1_fee ELSE 0 END) AS bot_l1_fees,
-                    SUM(CASE WHEN is_spam = 1 THEN base_fee_paid + priority_fee_paid + l1_fee ELSE 0 END) AS bot_fees
-                FROM tx_analysis
-                {where_clause}
-                GROUP BY block_number
-            """
-            
-            bot_results = execute_query_with_params(query, tuple(params), conn)
-            
-            # Process results
-            bot_transactions = {}
-            for row in bot_results:
-                block_num = row[0]
-                bot_transactions[block_num] = {
-                    'bot_tx_count': row[1],
-                    'bot_gas': float(row[2] or 0),
-                    'bot_base_fees': float(row[3] or 0),
-                    'bot_priority_fees': float(row[4] or 0),
-                    'bot_l1_fees': float(row[5] or 0),
-                    'bot_fees': float(row[6] or 0)
-                }
-            
+            bot_transactions = get_bot_transaction_metrics(conn, start_block, end_block, bot_addresses)
             result['bot_transactions'] = bot_transactions
         
         # Get detailed transaction data if requested

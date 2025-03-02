@@ -160,7 +160,7 @@ def main():
     parser = setup_common_args('Analyze DA impact from spam transactions.')
     
     # Parse arguments
-    args_dict = parse_args(parser, 'spam_resource_impact.png')
+    args_dict = parse_args(parser, 'da_impact.png')
     
     # Load data using the comprehensive data loader
     print(f"Loading data for blocks {args_dict.get('start') or 'earliest'} to {args_dict.get('end') or 'latest'}...")
