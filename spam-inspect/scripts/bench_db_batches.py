@@ -13,6 +13,11 @@ import os
 from collections import deque
 from datetime import datetime
 
+import sys
+
+# Add the parent directory to sys.path to allow imports from the root package
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from utils.config import load_config, get_rpc_urls
 from utils.data_handler import (
     init_db,
