@@ -21,14 +21,10 @@ from utils.connection_factory import get_read_connection, get_write_connection, 
 from utils.logger import setup_logger
 
 # Set up logger
-logger = setup_logger('bot_metrics_chart')
-
-def decompress_data(data: bytes) -> str:
-    """Decompress BYTEA to JSON string"""
-    return zlib.decompress(data).decode()
+logger = setup_logger('bot_gas_and_fee_analysis')
 
 def analyze_bot_metrics(start_block: int = None, end_block: int = None, 
-                        output_path: str = 'bot_metrics_chart.png',
+                        output_path: str = 'bot_gas_and_fee_analysis.png',
                         window: int = 50, max_points: int = 1000):
     """
     Create a comprehensive chart showing base fee, bot gas usage, and bot fees.
