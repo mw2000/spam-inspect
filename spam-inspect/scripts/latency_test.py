@@ -1,6 +1,11 @@
 import time
 from typing import List, Tuple
 import statistics
+import sys
+
+# Add the parent directory to sys.path to allow imports from the root package
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from utils.config import load_config
 from utils.rpc import get_block_traces, get_block_receipts, get_block_with_txs
 

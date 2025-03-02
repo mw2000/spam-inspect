@@ -8,6 +8,14 @@ class Config(TypedDict):
     rpc_urls: List[str]
     output_file: str
     backfill_db: str
+    # PostgreSQL connection details
+    pg_host: str
+    pg_port: int
+    pg_database: str
+    pg_user: str
+    pg_password: str
+    pg_min_connections: int
+    pg_max_connections: int
 
 def get_w3(config: Config) -> Web3:
     return Web3(Web3.HTTPProvider(config['non_prod_rpc']))

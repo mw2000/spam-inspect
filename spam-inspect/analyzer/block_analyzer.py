@@ -2,10 +2,10 @@ from web3 import Web3
 from analyzer.classifier.classifier import ClassificationResult, TransactionClassifier
 from typing import List, Optional
 from utils.config import Config
-from utils.data_handler import find_or_fetch_block
+from utils.data_handler import find_or_fetch_block, store_tx_analysis, init_db
 from utils.types import CallInfo, Trace, TraceType, Receipt, TransactionFees, AnalysisResult
 from utils.logger import setup_logger
-
+from utils.connection_factory import get_read_connection, get_write_connection
 logger = setup_logger('block_analyzer')
 
 class BlockAnalyzer:
@@ -43,7 +43,10 @@ class BlockAnalyzer:
             List[AnalysisResult]: List of bot transactions found in the block
         """
         try:
-            block_traces, self.block_receipts, self.block_txs = find_or_fetch_block(block_number, self.rpc_url, self.quiet, self.do_not_store)
+            # Pass the database connection to find_or_fetch_block
+            block_traces, self.block_receipts, self.block_txs = find_or_fetch_block(
+                block_number, self.rpc_url, self.quiet, self.do_not_store
+            )
             self._set_base_fee()
 
             self.tx_groups = self.group_traces_by_transaction(block_traces)
@@ -92,44 +95,19 @@ class BlockAnalyzer:
 
     def _save_bot_txs(self, analyses: List[AnalysisResult], block_number: int):
         """
-        Saves all transactions to a CSV file, including both bot and normal transactions.
+        Saves all transactions to the database, including both bot and normal transactions.
         
         Args:
             analyses: List of AnalysisResult objects
             block_number: Current block number
-            config: Config object containing output file path
         """
-        import csv
-        import os
-
-        os.makedirs('data', exist_ok=True)
-        csv_file = os.path.join('data', self.config['output_file'])
-        
-        file_exists = os.path.isfile(csv_file)
-        
-        with open(csv_file, 'a', newline='') as f:
-            writer = csv.writer(f)
-            
-            if not file_exists:
-                writer.writerow([
-                    'block_number', 'tx_hash', 'is_spam', 'gas_used',
-                    'base_fee_paid', 'priority_fee_paid', 'l1_fee',
-                    'from', 'to'
-                ])
-            
-            for analysis in analyses:
-                row_dict = analysis.to_dict()
-                writer.writerow([
-                    block_number,
-                    row_dict['tx_hash'],
-                    row_dict['is_spam'],
-                    row_dict['gas_used'],
-                    row_dict['base_fee_paid'],
-                    row_dict['priority_fee_paid'],
-                    row_dict['l1_fee'],
-                    row_dict['from'],
-                    row_dict['to']
-                ])
+        try:
+            # Use the existing connection
+            store_tx_analysis(block_number, analyses)
+            if not self.quiet:
+                self.logger.info(f"Saved {len(analyses)} transaction analyses to database for block {block_number}")
+        except Exception as e:
+            self.logger.error(f"Error saving transaction analyses to database: {str(e)}")
 
     def group_traces_by_transaction(self, traces: List[Trace]) -> dict[str, List[Trace]]:
         """
