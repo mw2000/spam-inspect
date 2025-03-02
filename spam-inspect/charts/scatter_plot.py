@@ -22,6 +22,9 @@ from analyzer.block_analyzer import BlockAnalyzer
 from utils.config import Config, get_config
 from utils.logger import setup_logger
 
+
+### NOTE: THIS SCRIPT DOESN'T USE THE SHARED CHART UTILS because it has a unique look designed for this specific chart.
+
 # Set up logger
 logger = setup_logger('scatter_plot')
 
@@ -388,7 +391,7 @@ def create_gas_fee_scatter_plot_range(start_block: int, end_block: int, config: 
     end_time = time.time()
     elapsed_time = end_time - start_time
     
-    logger.info(f"\nAnalysis complete in {elapsed_time:.2f} seconds")
+    logger.info(f"Analysis complete in {elapsed_time:.2f} seconds")
     logger.info(f"Blocks {start_block} to {end_block} Analysis (Grouped by Address):")
     logger.info(f"Total transactions: {len(all_txs)}")
     logger.info(f"Unique bot addresses (after filtering): {len(bot_df)}")

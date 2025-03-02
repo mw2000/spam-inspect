@@ -21,111 +21,14 @@ from utils.data_handler import decompress_data
 # Import from common modules
 from common.chart_args import setup_common_args, parse_args
 from common.data_loader import get_comprehensive_dataframe, calculate_moving_averages
+from common.chart_utils import (
+    COLORS, create_figure, add_horizontal_line, highlight_regions,
+    add_text_box, add_block_range_info, save_figure, plot_with_scatter_and_ma,
+    add_axes_annotation
+)
 
 # Set up logger
 logger = setup_logger('plot_block_fullness')
-
-def process_block_batch(batch_range: Tuple[int, int]):
-    """
-    Process a batch of blocks and return block fullness data.
-    
-    Args:
-        batch_range: Tuple of (start_block, end_block) for this batch
-        
-    Returns:
-        List of dictionaries with block fullness data
-    """
-    batch_start, batch_end = batch_range
-    blocks_data = []
-    
-    # Get a dedicated connection for this worker
-    conn = get_read_connection()
-    
-    try:
-        logger.info(f"Worker processing blocks {batch_start} to {batch_end}...")
-        
-        # Build query conditions
-        conditions = ["ta.block_number >= %s", "ta.block_number <= %s"]
-        params = [batch_start, batch_end]
-        
-        where_clause = " AND ".join(conditions)
-        if where_clause:
-            where_clause = "WHERE " + where_clause
-        
-        # Query to get block stats
-        block_stats_query = f"""
-            SELECT 
-                ta.block_number,
-                SUM(ta.gas_used) AS total_gas
-            FROM tx_analysis ta
-            {where_clause}
-            GROUP BY ta.block_number
-        """
-        cursor = conn.cursor()
-        cursor.execute(block_stats_query, params)
-        
-        # Store results in a dictionary for later joining
-        block_stats = {}
-        for row in cursor.fetchall():
-            block_num, total_gas = row
-            if total_gas and total_gas > 0:
-                block_stats[block_num] = {
-                    'total_gas': float(total_gas)
-                }
-        
-        if not block_stats:
-            logger.warning(f"No blocks with transaction data found in batch {batch_start}-{batch_end}.")
-            return blocks_data
-        
-        # Now get block data for blocks that have stats
-        block_list = list(block_stats.keys())
-        placeholders = ','.join(['%s'] * len(block_list))
-        
-        block_data_query = f"""
-            SELECT block_number, block_txs
-            FROM block_data
-            WHERE block_number IN ({placeholders})
-        """
-        cursor.execute(block_data_query, block_list)
-        
-        # Process results
-        for row in cursor.fetchall():
-            block_num, block_txs_compressed = row
-            
-            # Skip if we don't have stats for this block (shouldn't happen)
-            if block_num not in block_stats:
-                continue
-                
-            # Decompress and parse block data to get gas limit
-            block_json = decompress_data(block_txs_compressed)
-            block_data = json.loads(block_json)
-            
-            # Extract gas limit
-            gas_limit = int(block_data.get('gasLimit', '0x0'), 16)
-            
-            # Get stats for this block
-            total_gas = block_stats[block_num]['total_gas']
-            
-            # Calculate block fullness
-            fullness = total_gas / gas_limit if gas_limit > 0 else 0
-            
-            blocks_data.append({
-                'block_number': block_num,
-                'gas_limit': float(gas_limit),
-                'total_gas': float(total_gas),
-                'fullness': float(fullness)
-            })
-        
-        return blocks_data
-    
-    except Exception as e:
-        logger.error(f"Error processing batch {batch_start}-{batch_end}: {str(e)}")
-        import traceback
-        traceback.print_exc()
-        return []
-    
-    finally:
-        release_connection(conn)
 
 def analyze_block_fullness(start_block: int = None, end_block: int = None, 
                           output_path: str = 'block_fullness_plot_only.png',
@@ -235,43 +138,65 @@ def create_fullness_plot(df: pd.DataFrame, all_full_blocks: pd.DataFrame, output
     logger.info("Creating block fullness plot...")
     
     try:
-        # Create figure
-        fig, ax = plt.subplots(figsize=(12, 7))
+        # Create figure using the utility function
+        fig, ax = create_figure(figsize=(12, 7))
         
-        # Plot block fullness
-        color = '#1f77b4'  # blue
-        color_light = '#9ecae1'  # lighter blue for scatter points
+        # Plot block fullness using the utility function
+        plot_with_scatter_and_ma(
+            ax=ax,
+            df=df,
+            x_col='block_number',
+            y_col='fullness',
+            ma_col='ma_fullness',
+            color=COLORS['fullness'],
+            label=f'Block Fullness (MA, window={window_size})',
+            alpha=0.4,
+            scatter_size=15
+        )
         
-        # Plot individual data points with small dots
-        ax.scatter(df['block_number'], df['fullness'], color=color_light, s=15, alpha=0.4, label='_nolegend_')
-        
-        # Plot moving average line
-        ax.plot(df['block_number'], df['ma_fullness'], color=color, linewidth=2.5, label=f'Block Fullness (MA, window={window_size})')
-        
-        # Add a horizontal line at 100% fullness
-        ax.axhline(y=1.0, color='#d62728', linestyle='--', alpha=0.5, label='100% Full')
+        # Add a horizontal line at 100% fullness using the utility function
+        add_horizontal_line(ax, 1.0, label='100% Full')
         
         # Highlight ALL blocks that are 100% full or more with vertical lines
         if not all_full_blocks.empty:
-            for block_num in all_full_blocks['block_number']:
-                ax.axvline(x=block_num, color='#d62728', alpha=0.15, linewidth=1.5)
+            # Use the highlight_regions utility to add vertical lines for full blocks
+            full_blocks_count = highlight_regions(
+                ax=ax,
+                df=all_full_blocks,
+                x_col='block_number',
+                condition_col='fullness',
+                threshold=1.0,
+                color=COLORS['reference_line'],
+                alpha=0.15,
+                linewidth=1.5
+            )
             
-            # Add a note about the number of 100% full blocks
-            full_blocks_count = len(all_full_blocks)
+            # Add annotation about full blocks using the new utility
             total_blocks = df['block_number'].nunique()
             full_blocks_pct = (full_blocks_count / total_blocks) * 100 if total_blocks > 0 else 0
             
-            # Add annotation about full blocks
-            fig.text(0.5, 0.95, 
-                     f"{full_blocks_count} blocks at 100%+ fullness ({full_blocks_pct:.1f}% of total)",
-                     fontsize=9, color='#d62728', ha='center', va='top',
-                     bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="#d62728", alpha=0.8))
+            add_axes_annotation(
+                ax=ax,
+                text=f"{full_blocks_count} blocks at 100%+ fullness ({full_blocks_pct:.1f}% of total)",
+                position=(0.5, 0.95),
+                color=COLORS['reference_line'],
+                fontsize=9,
+                ha='center',
+                va='top',
+                bbox_props=dict(boxstyle="round,pad=0.3", fc="white", ec=COLORS['reference_line'], alpha=0.8)
+            )
             
             # Add note about downsampling but preserving full blocks
             if len(df) < total_blocks:
-                fig.text(0.5, 0.02, 
-                         f"Note: Chart shows {len(df)} of {total_blocks} blocks, but ALL {full_blocks_count} full blocks are highlighted",
-                         fontsize=8, color='#d62728', ha='center', va='bottom')
+                add_axes_annotation(
+                    ax=ax,
+                    text=f"Note: Chart shows {len(df)} of {total_blocks} blocks, but ALL {full_blocks_count} full blocks are highlighted",
+                    position=(0.5, 0.02),
+                    color=COLORS['reference_line'],
+                    fontsize=8,
+                    ha='center',
+                    va='bottom'
+                )
         
         # Set labels and title
         ax.set_xlabel('Block Number', fontsize=12)
@@ -281,21 +206,14 @@ def create_fullness_plot(df: pd.DataFrame, all_full_blocks: pd.DataFrame, output
         # Set y-axis limits with some padding
         ax.set_ylim(0, max(1.1, df['fullness'].max() * 1.1))
         
-        # Add grid
-        ax.grid(True, linestyle='--', alpha=0.3)
-        
         # Add legend
         ax.legend(loc='upper left')
         
-        # Add notes
-        min_block = df['block_number'].min()
-        max_block = df['block_number'].max()
-        fig.text(0.02, 0.01, f"Moving average window: {window_size} blocks", fontsize=8, color='gray')
-        fig.text(0.98, 0.01, f"Block range: {min_block} - {max_block}", fontsize=8, color='gray', ha='right')
+        # Add block range info using the utility function
+        add_block_range_info(fig, df['block_number'].min(), df['block_number'].max(), window_size)
         
-        plt.tight_layout()
-        plt.savefig(output_path, dpi=300, bbox_inches='tight')
-        plt.close()
+        # Save the figure using the utility function
+        save_figure(fig, output_path)
         
         logger.info(f"Saved block fullness plot to {output_path}")
     except Exception as e:

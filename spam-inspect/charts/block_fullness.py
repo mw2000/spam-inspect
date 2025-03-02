@@ -17,6 +17,11 @@ from utils.data_handler import decompress_data
 # Import from common modules
 from common.chart_args import setup_common_args, parse_args, get_block_range, generate_output_path
 from common.data_loader import get_comprehensive_dataframe, calculate_moving_averages
+from common.chart_utils import (
+    create_figure, add_block_range_info, add_correlation_info, 
+    create_twin_axes, add_horizontal_line, add_vertical_line, save_figure,
+    COLORS, add_axes_annotation
+)
 
 # Set up logger
 logger = setup_logger('block_fullness')
@@ -85,52 +90,39 @@ def create_fullness_time_series(df: pd.DataFrame, output_path: str, window: int 
     
     try:
         # Set block_number as index for plotting
-        df = df.set_index('block_number')
+        if 'block_number' in df.columns and df.index.name != 'block_number':
+            df = df.set_index('block_number')
         
-        # Calculate moving averages
+        # Calculate moving averages for key metrics
         columns_for_ma = ['fullness', 'bot_priority_fees']
         df_with_ma, actual_window = calculate_moving_averages(df, columns_for_ma, window)
         
-        # Create figure with two y-axes
-        fig, ax1 = plt.subplots(figsize=(12, 8))
-        ax2 = ax1.twinx()
+        # Create figure with primary and secondary y-axes
+        fig, ax1 = create_figure()
         
-        # Set up a clean, modern style
-        plt.style.use('seaborn-v0_8-whitegrid')
-        plt.rcParams.update({
-            'font.size': 12,
-            'axes.titlesize': 16,
-            'axes.labelsize': 14,
-            'xtick.labelsize': 12,
-            'ytick.labelsize': 12,
-            'lines.linewidth': 2.5,
-        })
+        # Plot block fullness on primary y-axis
+        ax1.set_xlabel('Block Number', fontsize=12)
+        ax1.set_ylabel('Block Fullness (Gas Used / Gas Limit)', fontsize=12, color=COLORS['fullness'])
+        ax1.plot(df_with_ma.index, df_with_ma['ma_fullness'], color=COLORS['fullness'], linewidth=2.5, label='Block Fullness')
+        ax1.tick_params(axis='y', labelcolor=COLORS['fullness'])
         
-        # Plot raw data as scatter points (with low opacity)
-        ax1.scatter(df.index, df['fullness'], color='#1f77b4', alpha=0.2, s=15, label='_nolegend_')
-        ax2.scatter(df.index, df['bot_priority_fees'], color='#ff7f0e', alpha=0.2, s=15, label='_nolegend_')
+        # Add horizontal line at 100% fullness
+        add_horizontal_line(ax1, 1.0, label='100% Full')
         
-        # Plot moving averages as lines
-        ax1.plot(df_with_ma.index, df_with_ma['ma_fullness'], color='#1f77b4', 
-                 linewidth=2.5, label='Block Fullness (MA)')
-        ax2.plot(df_with_ma.index, df_with_ma['ma_bot_priority_fees'], color='#ff7f0e', 
-                 linewidth=2.5, label='Bot Priority Fees (MA)')
+        # Add scatter points for high fullness blocks
+        high_fullness_blocks = df[df['fullness'] >= 0.95]
+        if not high_fullness_blocks.empty:
+            ax1.scatter(high_fullness_blocks.index, high_fullness_blocks['fullness'], 
+                       color=COLORS['reference_line'], alpha=0.5, s=30, 
+                       label=f'High Fullness (≥95%): {len(high_fullness_blocks)} blocks')
         
-        # Add a horizontal line at 100% fullness
-        ax1.axhline(y=1.0, color='#d62728', linestyle='--', alpha=0.5, label='100% Full')
+        # Create secondary y-axis for bot priority fees
+        ax2 = create_twin_axes(ax1, 'Bot Priority Fees (ETH)', COLORS['fees'])
+        ax2.plot(df_with_ma.index, df_with_ma['ma_bot_priority_fees'], 
+                color=COLORS['fees'], linewidth=2.5, label='Bot Priority Fees')
         
-        # Set labels and title
-        ax1.set_xlabel('Block Number')
-        ax1.set_ylabel('Block Fullness (Gas Used / Gas Limit)', color='#1f77b4')
-        ax2.set_ylabel('Bot Priority Fees (ETH)', color='#ff7f0e')
-        plt.title(f'Block Fullness and Bot Priority Fees Over Time{title_suffix}', pad=20)
-        
-        # Set y-axis limits
-        ax1.set_ylim(0, 1.1)  # Block fullness from 0 to 110%
-        
-        # Set tick colors to match axis colors
-        ax1.tick_params(axis='y', colors='#1f77b4')
-        ax2.tick_params(axis='y', colors='#ff7f0e')
+        # Add title
+        plt.title(f'Block Fullness and Bot Priority Fees Over Time{title_suffix}', fontsize=14, fontweight='bold')
         
         # Add grid
         ax1.grid(True, linestyle='--', alpha=0.3)
@@ -140,20 +132,12 @@ def create_fullness_time_series(df: pd.DataFrame, output_path: str, window: int 
         lines2, labels2 = ax2.get_legend_handles_labels()
         ax1.legend(lines1 + lines2, labels1 + labels2, loc='upper left')
         
-        # Add correlation coefficient
-        corr = df['fullness'].corr(df['bot_priority_fees'])
-        fig.text(0.5, 0.01, f'Correlation: {corr:.3f}', ha='center', fontsize=10)
-        
-        # Add moving average window info
-        fig.text(0.01, 0.01, f'Moving average window: {actual_window} blocks', ha='left', fontsize=10)
-        
-        # Add block range info
-        fig.text(0.99, 0.01, f'Block range: {df.index.min():,} - {df.index.max():,}', ha='right', fontsize=10)
+        # Add correlation and block range info
+        add_correlation_info(fig, df, 'fullness', 'bot_priority_fees')
+        add_block_range_info(fig, df.index.min(), df.index.max(), actual_window)
         
         # Save the plot
-        plt.tight_layout(rect=[0, 0.02, 1, 0.98])
-        plt.savefig(output_path, dpi=300, bbox_inches='tight')
-        plt.close()
+        save_figure(fig, output_path)
         
         logger.info(f"Saved time series plot to {output_path}")
     except Exception as e:
@@ -176,54 +160,47 @@ def create_fullness_scatter_plot(df: pd.DataFrame, output_path: str):
         return
     
     try:
-        # Create figure
-        plt.figure(figsize=(10, 8))
+        # Create scatter plot
+        fig, ax = create_figure()
         
-        # Create scatter plot with color gradient based on block number
-        scatter = plt.scatter(
-            df['fullness'], 
-            df['bot_priority_fees'],
-            c=df['block_number'], 
-            cmap='viridis',
-            alpha=0.7,
-            s=30
-        )
+        # Plot scatter points
+        scatter = ax.scatter(df['fullness'], df['bot_priority_fees'], 
+                           alpha=0.6, s=30, c=df['fullness'], 
+                           cmap='viridis', edgecolors='none')
         
-        # Add colorbar to show block progression
+        # Add colorbar
         cbar = plt.colorbar(scatter)
-        cbar.set_label('Block Number')
+        cbar.set_label('Block Fullness', rotation=270, labelpad=20)
         
-        # Add labels and title
-        plt.xlabel('Block Fullness (Gas Used / Gas Limit)', fontsize=12)
-        plt.ylabel('Bot Priority Fees (ETH)', fontsize=12)
-        plt.title('Relationship Between Block Fullness and Bot Priority Fees', fontsize=14, fontweight='bold')
-        
-        # Add grid
-        plt.grid(True, linestyle='--', alpha=0.3)
+        # Set labels and title
+        ax.set_xlabel('Block Fullness (Gas Used / Gas Limit)', fontsize=12)
+        ax.set_ylabel('Bot Priority Fees (ETH)', fontsize=12)
+        ax.set_title('Relationship Between Block Fullness and Bot Priority Fees', fontsize=14, fontweight='bold')
         
         # Add a vertical line at 100% fullness
-        plt.axvline(x=1.0, color='#d62728', linestyle='--', alpha=0.5, label='100% Full')
+        add_vertical_line(ax, 1.0, label='100% Full')
         
         # Add a trend line
         z = np.polyfit(df['fullness'], df['bot_priority_fees'], 1)
         p = np.poly1d(z)
-        plt.plot(sorted(df['fullness']), p(sorted(df['fullness'])), 
-                 "r--", alpha=0.8, label=f'Trend: y={z[0]:.2e}x+{z[1]:.2e}')
+        ax.plot(sorted(df['fullness']), p(sorted(df['fullness'])), 
+                color=COLORS['reference_line'], linestyle='--', alpha=0.8, 
+                label=f'Trend: y={z[0]:.2e}x+{z[1]:.2e}')
         
         # Add legend
-        plt.legend(loc='upper left')
+        ax.legend(loc='upper left')
         
-        # Add correlation coefficient
+        # Add correlation coefficient using the new utility
         corr = df['fullness'].corr(df['bot_priority_fees'])
-        plt.annotate(f'Correlation: {corr:.3f}', 
-                     xy=(0.05, 0.95), 
-                     xycoords='axes fraction',
-                     bbox=dict(boxstyle="round,pad=0.3", fc="white", ec="gray", alpha=0.8))
+        add_axes_annotation(
+            ax=ax,
+            text=f'Correlation: {corr:.3f}',
+            position=(0.05, 0.95),
+            bbox_props=dict(boxstyle="round,pad=0.3", fc="white", ec="gray", alpha=0.8)
+        )
         
         # Save the plot
-        plt.tight_layout()
-        plt.savefig(output_path, dpi=300, bbox_inches='tight')
-        plt.close()
+        save_figure(fig, output_path)
         
         logger.info(f"Saved scatter plot to {output_path}")
     except Exception as e:

@@ -11,6 +11,10 @@ setup_path()
 # Import from common modules
 from common.chart_args import setup_common_args, parse_args
 from common.data_loader import get_comprehensive_dataframe
+from common.chart_utils import (
+    COLORS, create_figure, add_block_range_info, save_figure,
+    add_data_point_annotation, add_axes_annotation
+)
 
 from utils.logger import setup_logger
 
@@ -57,69 +61,118 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
     """
     logger.info("Creating cumulative statistics plot...")
     
-    # Get min and max block for display
-    min_block = df['block_number'].min()
-    max_block = df['block_number'].max()
-    
-    # Get final percentages for display
-    last_tx_pct = df['cum_bot_tx_pct'].iloc[-1]
-    last_gas_pct = df['cum_bot_gas_pct'].iloc[-1]
-    last_fee_pct = df['cum_bot_fee_pct'].iloc[-1]
-    
-    # Create figure
-    plt.figure(figsize=(12, 8))
-    
-    # Plot cumulative percentages
-    plt.plot(df['block_number'], df['cum_bot_tx_pct'], label='Bot Transaction %', color='#1f77b4', linewidth=2)
-    plt.plot(df['block_number'], df['cum_bot_gas_pct'], label='Bot Gas %', color='#ff7f0e', linewidth=2)
-    plt.plot(df['block_number'], df['cum_bot_fee_pct'], label='Bot Fee %', color='#2ca02c', linewidth=2)
-    
-    # Add labels and title
-    plt.xlabel('Block Number', fontsize=12)
-    plt.ylabel('Percentage (%)', fontsize=12)
-    plt.title('Cumulative Bot Statistics Over Time', fontsize=14, fontweight='bold')
-    
-    # Add grid
-    plt.grid(True, linestyle='--', alpha=0.3)
-    
-    # Add legend
-    plt.legend(loc='upper left', fontsize=10)
-    
-    # Add annotations for final values
-    plt.annotate(f'Final: {last_tx_pct:.2f}%', 
-                xy=(df['block_number'].iloc[-1], last_tx_pct),
-                xytext=(10, 0), textcoords='offset points',
-                fontsize=10, color='#1f77b4')
-    
-    plt.annotate(f'Final: {last_gas_pct:.2f}%', 
-                xy=(df['block_number'].iloc[-1], last_gas_pct),
-                xytext=(10, 0), textcoords='offset points',
-                fontsize=10, color='#ff7f0e')
-    
-    plt.annotate(f'Final: {last_fee_pct:.2f}%', 
-                xy=(df['block_number'].iloc[-1], last_fee_pct),
-                xytext=(10, 0), textcoords='offset points',
-                fontsize=10, color='#2ca02c')
-    
-    # Add notes
-    plt.figtext(0.02, 0.01, 
-             f"Block range: {min_block:,} to {max_block:,} | "
-             f"Total transactions: {df['cum_total_txs'].iloc[-1]:,} | "
-             f"Total gas: {df['cum_total_gas'].sum():,} | "
-             f"Total fees: {df['cum_total_fees'].sum():.6f} ETH", 
-             fontsize=10, color='gray')
-    
-    plt.tight_layout()
-    logger.info(f"Saving cumulative stats plot to {output_path}...")
-    plt.savefig(output_path, dpi=300, bbox_inches='tight')
-    plt.close()
-    
-    # Print summary statistics
-    logger.info("Final Cumulative Statistics:")
-    logger.info(f"Blocks analyzed: {min_block:,} to {max_block:,}")
-    logger.info(f"Cumulative Bot Transaction %: {last_tx_pct:.2f}%")
-    logger.info(f"Cumulative Bot Gas %: {last_gas_pct:.2f}%")
-    logger.info(f"Cumulative Bot Fee %: {last_fee_pct:.2f}%")
+    try:
+        # Get min and max block for display
+        min_block = df['block_number'].min()
+        max_block = df['block_number'].max()
+        
+        # Get final percentages for display
+        last_tx_pct = df['cum_bot_tx_pct'].iloc[-1]
+        last_gas_pct = df['cum_bot_gas_pct'].iloc[-1]
+        last_fee_pct = df['cum_bot_fee_pct'].iloc[-1]
+        
+        # Create figure using the utility function with adjusted figsize
+        fig, ax = create_figure(figsize=(10, 6))  # Reduced height to minimize whitespace
+        
+        # Plot cumulative percentages with consistent colors
+        ax.plot(df['block_number'], df['cum_bot_tx_pct'], 
+                label='Bot Transaction %', color=COLORS['primary_blue'], linewidth=2.5)
+        ax.plot(df['block_number'], df['cum_bot_gas_pct'], 
+                label='Bot Gas %', color=COLORS['gas'], linewidth=2.5)
+        ax.plot(df['block_number'], df['cum_bot_fee_pct'], 
+                label='Bot Fee %', color=COLORS['fees'], linewidth=2.5)
+        
+        # Set y-axis to start from 0 and add some padding at the top
+        max_pct = max(df['cum_bot_tx_pct'].max(), df['cum_bot_gas_pct'].max(), df['cum_bot_fee_pct'].max())
+        ax.set_ylim(0, max_pct * 1.1)  # Add 10% padding at the top
+        
+        # Adjust x-axis to reduce whitespace on the left
+        ax.set_xlim(min_block - (max_block - min_block) * 0.01, max_block + (max_block - min_block) * 0.05)
+        
+        # Add grid for better readability
+        ax.grid(True, linestyle='--', alpha=0.7)
+        
+        # Add labels and title with less padding
+        ax.set_xlabel('Block Number', fontsize=12, fontweight='bold')
+        ax.set_ylabel('Percentage (%)', fontsize=12, fontweight='bold')
+        
+        # Create a more descriptive title with block range
+        title = f'Cumulative Bot Statistics (Blocks {min_block:,} - {max_block:,})'
+        ax.set_title(title, fontsize=14, fontweight='bold', pad=10)  # Reduced padding
+        
+        # Add legend with better formatting
+        ax.legend(loc='upper left', fontsize=10, framealpha=0.9, edgecolor='gray')
+        
+        # Add final value annotations directly at the end of each line without arrows
+        # Use text instead of annotations for cleaner appearance
+        ax.text(
+            df['block_number'].iloc[-1] + (max_block - min_block) * 0.01,  # Slight offset
+            last_tx_pct,
+            f'{last_tx_pct:.2f}%',
+            color=COLORS['primary_blue'],
+            fontsize=10,
+            va='center',
+            ha='left',
+            fontweight='bold'
+        )
+        
+        ax.text(
+            df['block_number'].iloc[-1] + (max_block - min_block) * 0.01,
+            last_gas_pct,
+            f'{last_gas_pct:.2f}%',
+            color=COLORS['gas'],
+            fontsize=10,
+            va='center',
+            ha='left',
+            fontweight='bold'
+        )
+        
+        ax.text(
+            df['block_number'].iloc[-1] + (max_block - min_block) * 0.01,
+            last_fee_pct,
+            f'{last_fee_pct:.2f}%',
+            color=COLORS['fees'],
+            fontsize=10,
+            va='center',
+            ha='left',
+            fontweight='bold'
+        )
+        
+        # Add block range info using the utility function
+        add_block_range_info(fig, min_block, max_block)
+        
+        # Add summary statistics as an annotation with improved formatting
+        summary_text = (
+            f"Total transactions: {df['cum_total_txs'].iloc[-1]:,} | "
+            f"Total gas: {df['cum_total_gas'].iloc[-1]:,} | "
+            f"Total fees: {df['cum_total_fees'].iloc[-1]:.6f} ETH"
+        )
+        add_axes_annotation(
+            ax=ax,
+            text=summary_text,
+            position=(0.5, 0.02),
+            fontsize=10,
+            ha='center',
+            va='bottom',
+            bbox_props=dict(boxstyle="round,pad=0.4", fc="white", ec="gray", alpha=0.9)
+        )
+        
+        # Adjust layout to minimize whitespace
+        plt.subplots_adjust(top=0.9, bottom=0.15, left=0.1, right=0.95)
+        
+        # Save the figure using the utility function
+        save_figure(fig, output_path)
+        
+        # Print summary statistics
+        logger.info("Final Cumulative Statistics:")
+        logger.info(f"Blocks analyzed: {min_block:,} to {max_block:,}")
+        logger.info(f"Cumulative Bot Transaction %: {last_tx_pct:.2f}%")
+        logger.info(f"Cumulative Bot Gas %: {last_gas_pct:.2f}%")
+        logger.info(f"Cumulative Bot Fee %: {last_fee_pct:.2f}%")
+    except Exception as e:
+        logger.error(f"Error creating cumulative stats plot: {str(e)}")
+        import traceback
+        traceback.print_exc()
 
 def analyze_cumulative_stats(start_block: int = None, end_block: int = None, 
                             output_path: str = None, max_points: int = 1000):

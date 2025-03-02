@@ -15,6 +15,10 @@ setup_path()
 # Import from common modules
 from common.chart_args import setup_common_args, parse_args
 from common.data_loader import get_comprehensive_dataframe, calculate_moving_averages
+from common.chart_utils import (
+    COLORS, create_figure, create_twin_axes, create_offset_twin_axes,
+    add_block_range_info, add_correlation_info, save_figure
+)
 
 # Import necessary utilities from your existing codebase
 from utils.connection_factory import get_read_connection, get_write_connection, release_connection
@@ -72,37 +76,28 @@ def create_combined_metrics_chart(df: pd.DataFrame, output_path: str, window: in
     logger.info("Creating combined metrics chart...")
     
     try:
-        # Create figure with primary and secondary y-axes
-        fig, ax1 = plt.subplots(figsize=(12, 8))
+        # Create figure with primary axis
+        fig, ax1 = create_figure()
         
         # Plot base fee on primary y-axis
-        color1 = '#1f77b4'
         ax1.set_xlabel('Block Number', fontsize=12)
-        ax1.set_ylabel('Base Fee (Gwei)', fontsize=12, color=color1)
-        ax1.plot(df['block_number'], df['ma_base_fee_gwei'], color=color1, linewidth=2, label='Base Fee (Gwei)')
-        ax1.tick_params(axis='y', labelcolor=color1)
+        ax1.set_ylabel('Base Fee (Gwei)', fontsize=12, color=COLORS['base_fee'])
+        ax1.plot(df['block_number'], df['ma_base_fee_gwei'], 
+                color=COLORS['base_fee'], linewidth=2, label='Base Fee (Gwei)')
+        ax1.tick_params(axis='y', labelcolor=COLORS['base_fee'])
         
         # Create first secondary y-axis for bot gas
-        ax2 = ax1.twinx()
-        color2 = '#ff7f0e'
-        ax2.set_ylabel('Bot Gas Used', fontsize=12, color=color2)
-        ax2.plot(df['block_number'], df['ma_bot_gas'], color=color2, linewidth=2, label='Bot Gas Used')
-        ax2.tick_params(axis='y', labelcolor=color2)
+        ax2 = create_twin_axes(ax1, 'Bot Gas Used', COLORS['gas'])
+        ax2.plot(df['block_number'], df['ma_bot_gas'], 
+                color=COLORS['gas'], linewidth=2, label='Bot Gas Used')
         
         # Create second secondary y-axis for bot fees
-        ax3 = ax1.twinx()
-        # Offset the second secondary axis
-        ax3.spines['right'].set_position(('outward', 60))
-        color3 = '#2ca02c'
-        ax3.set_ylabel('Bot Fees (ETH)', fontsize=12, color=color3)
-        ax3.plot(df['block_number'], df['ma_bot_fees'], color=color3, linewidth=2, label='Bot Fees (ETH)')
-        ax3.tick_params(axis='y', labelcolor=color3)
+        ax3 = create_offset_twin_axes(ax1, 'Bot Fees (ETH)', COLORS['fees'], offset=60)
+        ax3.plot(df['block_number'], df['ma_bot_fees'], 
+                color=COLORS['fees'], linewidth=2, label='Bot Fees (ETH)')
         
         # Add title
         plt.title('Combined Bot Metrics Over Time', fontsize=14, fontweight='bold')
-        
-        # Add grid
-        ax1.grid(True, linestyle='--', alpha=0.3)
         
         # Add legend
         lines1, labels1 = ax1.get_legend_handles_labels()
@@ -110,21 +105,18 @@ def create_combined_metrics_chart(df: pd.DataFrame, output_path: str, window: in
         lines3, labels3 = ax3.get_legend_handles_labels()
         ax1.legend(lines1 + lines2 + lines3, labels1 + labels2 + labels3, loc='upper left')
         
-        # Add notes
-        min_block = df['block_number'].min()
-        max_block = df['block_number'].max()
-        fig.text(0.02, 0.01, f"Moving average window: {window} blocks", fontsize=8, color='gray')
-        fig.text(0.98, 0.01, f"Block range: {min_block} - {max_block}", fontsize=8, color='gray', ha='right')
+        # Add block range info
+        add_block_range_info(fig, df['block_number'].min(), df['block_number'].max(), window)
         
         # Add correlation information
-        corr_gas_fee = df['bot_gas'].corr(df['bot_fees'])
-        corr_base_fee = df['base_fee_gwei'].corr(df['bot_fees'])
-        fig.text(0.02, 0.04, f"Correlation - Gas/Fees: {corr_gas_fee:.3f}, Base Fee/Bot Fees: {corr_base_fee:.3f}", 
-                fontsize=8, color='gray')
+        correlations = [
+            ('Bot Gas', 'Bot Fees', df['bot_gas'].corr(df['bot_fees'])),
+            ('Base Fee', 'Bot Fees', df['base_fee_gwei'].corr(df['bot_fees']))
+        ]
+        add_correlation_info(fig, correlations)
         
-        plt.tight_layout()
-        plt.savefig(output_path, dpi=300, bbox_inches='tight')
-        plt.close()
+        # Save the figure
+        save_figure(fig, output_path)
         
         logger.info(f"Saved combined chart to {output_path}")
     except Exception as e:

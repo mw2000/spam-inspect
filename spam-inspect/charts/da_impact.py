@@ -14,11 +14,15 @@ from utils.logger import setup_logger
 # Import from common modules
 from common.chart_args import setup_common_args, parse_args, generate_output_path
 from common.data_loader import get_comprehensive_dataframe, calculate_moving_averages
+from common.chart_utils import (
+    COLORS, create_figure, add_block_range_info, save_figure,
+    add_axes_annotation, apply_chart_style
+)
 
 # Set up logger
 logger = setup_logger('da_impact')
 
-def plot_spam_resource_impact(block_stats: pd.DataFrame, output_path: str = 'spam_resource_impact.png', 
+def plot_spam_resource_impact(block_stats: pd.DataFrame, output_path: str = 'da_impact.png', 
                              window: int = 50, title_suffix: str = "", max_points: int = 1000):
     """
     Create a visualization showing the percentage of blockchain resources consumed by spam transactions.
@@ -31,7 +35,7 @@ def plot_spam_resource_impact(block_stats: pd.DataFrame, output_path: str = 'spa
         max_points: Maximum number of points to plot
     """
     if block_stats.empty:
-        print("No data to plot.")
+        logger.warning("No data to plot.")
         return
     
     # Calculate percentages if not already present
@@ -48,82 +52,85 @@ def plot_spam_resource_impact(block_stats: pd.DataFrame, output_path: str = 'spa
     columns_for_ma = ['spam_gas_percentage', 'spam_fee_percentage', 'collective_impact_percentage']
     block_stats_with_ma, actual_window = calculate_moving_averages(block_stats, columns_for_ma, window)
     
-    # Create the plot
-    plt.figure(figsize=(12, 8))
-    
-    # Set up a clean, modern style
-    plt.style.use('seaborn-v0_8-whitegrid')
-    plt.rcParams.update({
-        'font.size': 12,
-        'axes.titlesize': 16,
-        'axes.labelsize': 14,
-        'xtick.labelsize': 12,
-        'ytick.labelsize': 12,
-        'lines.linewidth': 2.5,
-    })
-    
-    # Plot the data
-    plt.plot(block_stats_with_ma.index, block_stats_with_ma['ma_spam_gas_percentage'], label='Gas Used %', color='#FF9800', alpha=0.9)
-    plt.plot(block_stats_with_ma.index, block_stats_with_ma['ma_spam_fee_percentage'], label='Fees Paid %', color='#F44336', alpha=0.9)
-    plt.plot(block_stats_with_ma.index, block_stats_with_ma['ma_collective_impact_percentage'], label='Collective DA %', color='#2196F3', alpha=0.9)
-    
-    # Add a light fill below each line for better visibility
-    plt.fill_between(block_stats_with_ma.index, 0, block_stats_with_ma['ma_spam_gas_percentage'], color='#FF9800', alpha=0.1)
-    plt.fill_between(block_stats_with_ma.index, 0, block_stats_with_ma['ma_spam_fee_percentage'], color='#F44336', alpha=0.1)
-    plt.fill_between(block_stats_with_ma.index, 0, block_stats_with_ma['ma_collective_impact_percentage'], color='#2196F3', alpha=0.1)
-    
-    # Set labels and title
-    plt.xlabel('Block Number')
-    plt.ylabel('Percentage (%)')
-    plt.title(f'Blockchain Resources Consumed by Spam Transactions{title_suffix}', pad=20)
-    
-    # Set y-axis limits
-    plt.ylim(0, min(100, block_stats_with_ma[['ma_spam_gas_percentage', 'ma_spam_fee_percentage', 'ma_collective_impact_percentage']].max().max() * 1.1))
-    
-    # Add a grid
-    plt.grid(True, linestyle='--', alpha=0.7)
-    
-    # Create a legend with a semi-transparent background
-    legend = plt.legend(loc='upper right', framealpha=0.9, facecolor='white', edgecolor='lightgray')
-    
-    # Choose x-axis tick positions
-    min_block = block_stats_with_ma.index.min()
-    max_block = block_stats_with_ma.index.max()
-    num_ticks = 5
-    tick_positions = np.linspace(min_block, max_block, num_ticks)
-    plt.xticks(tick_positions, [f"{int(pos):,}" for pos in tick_positions])
-    
-    # Add a note about the window size
-    plt.figtext(0.02, 0.01, f"Moving average window: {actual_window} blocks", fontsize=8, color='gray')
-    # Add a note about the actual block range
-    plt.figtext(0.98, 0.01, f"Block range: {min_block:,} - {max_block:,}", fontsize=8, color='gray', ha='right')
-    
-    plt.tight_layout()
-    print(f"Saving plot to {output_path}...")
-    plt.savefig(output_path, dpi=300, bbox_inches='tight')
-    plt.close()
+    try:
+        # Create the plot using the utility function
+        fig, ax = create_figure(figsize=(12, 7))
+        
+        # Plot the data with consistent colors
+        ax.plot(block_stats_with_ma.index, block_stats_with_ma['ma_spam_gas_percentage'], 
+                label='Gas Used %', color=COLORS['gas'], linewidth=2.5)
+        ax.plot(block_stats_with_ma.index, block_stats_with_ma['ma_spam_fee_percentage'], 
+                label='Fees Paid %', color=COLORS['fees'], linewidth=2.5)
+        ax.plot(block_stats_with_ma.index, block_stats_with_ma['ma_collective_impact_percentage'], 
+                label='Collective DA %', color=COLORS['primary_blue'], linewidth=2.5)
+        
+        # Add a light fill below each line for better visibility
+        ax.fill_between(block_stats_with_ma.index, 0, block_stats_with_ma['ma_spam_gas_percentage'], 
+                        color=COLORS['gas'], alpha=0.1)
+        ax.fill_between(block_stats_with_ma.index, 0, block_stats_with_ma['ma_spam_fee_percentage'], 
+                        color=COLORS['fees'], alpha=0.1)
+        ax.fill_between(block_stats_with_ma.index, 0, block_stats_with_ma['ma_collective_impact_percentage'], 
+                        color=COLORS['da'], alpha=0.1)
+        
+        # Set labels and title
+        ax.set_xlabel('Block Number', fontsize=12, fontweight='bold')
+        ax.set_ylabel('Percentage (%)', fontsize=12, fontweight='bold')
+        ax.set_title(f'Resources Consumed by Spam Transactions{title_suffix}', 
+                    fontsize=14, fontweight='bold', pad=15)
+        
+        # Set y-axis limits
+        max_value = block_stats_with_ma[['ma_spam_gas_percentage', 'ma_spam_fee_percentage', 
+                                        'ma_collective_impact_percentage']].max().max()
+        ax.set_ylim(0, min(100, max_value * 1.1))
+        
+        # Add a grid
+        ax.grid(True, linestyle='--', alpha=0.7)
+        
+        # Create a legend with a semi-transparent background
+        legend = ax.legend(loc='upper right', framealpha=0.9, facecolor='white', 
+                          edgecolor='lightgray', fontsize=10)
+        
+        # Choose x-axis tick positions
+        min_block = block_stats_with_ma.index.min()
+        max_block = block_stats_with_ma.index.max()
+        num_ticks = 5
+        tick_positions = np.linspace(min_block, max_block, num_ticks)
+        ax.set_xticks(tick_positions)
+        ax.set_xticklabels([f"{int(pos):,}" for pos in tick_positions])
+        
+        # Add block range info using the utility function
+        add_block_range_info(fig, min_block, max_block, actual_window)
+        
+        # Save the figure using the utility function
+        save_figure(fig, output_path)
+        
+        logger.info(f"Plot saved to {output_path}")
+    except Exception as e:
+        logger.error(f"Error creating spam resource impact plot: {str(e)}")
+        import traceback
+        traceback.print_exc()
 
 def print_spam_resource_summary(block_stats: pd.DataFrame):
     """Print summary statistics for the spam resource impact data."""
-    print("\nSpam Resource Impact Statistics:")
-    print("--------------------------------------------------")
+    logger.info("Resource Impact Statistics:")
+    logger.info("--------------------------------------------------")
     
     # Check if we have data
     if block_stats.empty:
-        print("No data available.")
+        logger.warning("No data available.")
         return
     
     # Calculate percentages if not already present
     if 'spam_gas_percentage' not in block_stats.columns and 'spam_gas' in block_stats.columns and 'total_gas' in block_stats.columns:
-        print(f"Calculating spam gas percentage for {len(block_stats)} blocks...")
+        logger.info(f"Calculating spam gas percentage for {len(block_stats)} blocks...")
         block_stats['spam_gas_percentage'] = (block_stats['spam_gas'] / block_stats['total_gas'] * 100).fillna(0)
     
     if 'spam_fee_percentage' not in block_stats.columns and 'spam_fees' in block_stats.columns and 'total_fees' in block_stats.columns:
-        print(f"Calculating spam fee percentage for {len(block_stats)} blocks...")
+        logger.info(f"Calculating spam fee percentage for {len(block_stats)} blocks...")
         block_stats['spam_fee_percentage'] = (block_stats['spam_fees'] / block_stats['total_fees'] * 100).fillna(0)
     
     if 'collective_impact_percentage' not in block_stats.columns and 'collective_impact' in block_stats.columns and 'all_tx_da_size' in block_stats.columns:
-        print(f"Calculating collective impact percentage for {len(block_stats)} blocks...")
+        logger.info(f"Calculating collective impact percentage for {len(block_stats)} blocks...")
         block_stats['collective_impact_percentage'] = (block_stats['collective_impact'] / block_stats['all_tx_da_size'] * 100).fillna(0)
     
     # Calculate overall statistics
@@ -141,18 +148,18 @@ def print_spam_resource_summary(block_stats: pd.DataFrame):
     recent_collective_impact_pct = recent_stats['collective_impact_percentage'].mean()
     
     # Print statistics
-    print(f"Total Blocks: {total_blocks:,}")
-    print(f"Block Range: {block_stats.index.min():,} - {block_stats.index.max():,}")
-    print()
-    print("Average Resource Usage by Spam Transactions:")
-    print(f"Gas Used %: {avg_spam_gas_pct:.2f}%")
-    print(f"Fees Paid %: {avg_spam_fee_pct:.2f}%")
-    print(f"Data Availability %: {avg_collective_impact_pct:.2f}%")
-    print()
-    print("Recent Resource Usage by Spam Transactions (last 100 blocks):")
-    print(f"Gas Used %: {recent_spam_gas_pct:.2f}%")
-    print(f"Fees Paid %: {recent_spam_fee_pct:.2f}%")
-    print(f"Data Availability %: {recent_collective_impact_pct:.2f}%")
+    logger.info(f"Total Blocks: {total_blocks:,}")
+    logger.info(f"Block Range: {block_stats.index.min():,} - {block_stats.index.max():,}")
+    logger.info("")
+    logger.info("Average Resource Usage by Spam Transactions:")
+    logger.info(f"Gas Used %: {avg_spam_gas_pct:.2f}%")
+    logger.info(f"Fees Paid %: {avg_spam_fee_pct:.2f}%")
+    logger.info(f"Data Availability %: {avg_collective_impact_pct:.2f}%")
+    logger.info("")
+    logger.info("Recent Resource Usage by Spam Transactions (last 100 blocks):")
+    logger.info(f"Gas Used %: {recent_spam_gas_pct:.2f}%")
+    logger.info(f"Fees Paid %: {recent_spam_fee_pct:.2f}%")
+    logger.info(f"Data Availability %: {recent_collective_impact_pct:.2f}%")
 
 def main():
     """Main function to run the DA impact analysis."""
@@ -163,7 +170,7 @@ def main():
     args_dict = parse_args(parser, 'da_impact.png')
     
     # Load data using the comprehensive data loader
-    print(f"Loading data for blocks {args_dict.get('start') or 'earliest'} to {args_dict.get('end') or 'latest'}...")
+    logger.info(f"Loading data for blocks {args_dict.get('start') or 'earliest'} to {args_dict.get('end') or 'latest'}...")
     df = get_comprehensive_dataframe(
         start_block=args_dict.get('start'),
         end_block=args_dict.get('end'),
@@ -175,7 +182,7 @@ def main():
     )
     
     if df.empty:
-        print("No data found for the specified block range.")
+        logger.warning("No data found for the specified block range.")
         return
     
     # Set block_number as index for plotting
