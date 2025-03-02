@@ -97,8 +97,8 @@ def get_block_variables(block_numbers: List[int], conn=None) -> Dict[int, Dict[s
             block_data = json.loads(decompress_data(row[1]))
             
             # Extract gas limit and base fee
-            gas_limit = int(block_data.get('gasLimit', 0))
-            base_fee_wei = int(block_data.get('baseFeePerGas', 0))
+            gas_limit = int(block_data.get('gasLimit', 0), 16)
+            base_fee_wei = int(block_data.get('baseFeePerGas', 0), 16)
             base_fee_gwei = base_fee_wei / 1e9  # Convert to Gwei
             
             # Store values in a dictionary

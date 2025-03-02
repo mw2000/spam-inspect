@@ -34,7 +34,7 @@ def setup_common_args(description: str) -> argparse.ArgumentParser:
     
     return parser
 
-def parse_args(parser: argparse.ArgumentParser) -> Dict[str, Any]:
+def parse_args(parser: argparse.ArgumentParser, default_filename: str) -> Dict[str, Any]:
     """
     Parse arguments and perform common validations and transformations.
     
@@ -53,6 +53,9 @@ def parse_args(parser: argparse.ArgumentParser) -> Dict[str, Any]:
             print("Warning: --block specified along with --start or --end. Using --block value for both.")
         args_dict['start'] = args.block
         args_dict['end'] = args.block
+
+    if not args.output:
+        args_dict['output'] = generate_output_path(args_dict, default_filename)
     
     # Create output directory if needed
     if args.output:
@@ -75,7 +78,7 @@ def get_block_range(args_dict: Dict[str, Any]) -> Tuple[Optional[int], Optional[
     return args_dict.get('start'), args_dict.get('end')
 
 def generate_output_path(args_dict: Dict[str, Any], default_filename: str, 
-                         output_dir: str = 'output') -> str:
+                         output_dir: str = 'charts/output') -> str:
     """
     Generate an output path based on arguments or defaults.
     
