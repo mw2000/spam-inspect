@@ -8,6 +8,7 @@ import psycopg2
 import concurrent.futures
 import time
 from collections import defaultdict
+from tqdm import tqdm
 
 # Import from parent directory
 from utils.connection_factory import get_read_connection, release_connection
@@ -537,7 +538,60 @@ def get_comprehensive_data(
         if close_conn:
             release_connection(conn)
 
-def get_comprehensive_dataframe(
+def convert_comprehensive_data_to_dataframe(data):
+    """Helper function to convert the comprehensive data dict to a DataFrame."""
+    # Extract block stats and construct main dataframe
+    block_stats = data.get('block_stats', {})
+    
+    if not block_stats:
+        return pd.DataFrame()
+    
+    # Create a DataFrame from block stats
+    df = pd.DataFrame.from_dict(block_stats, orient='index').reset_index()
+    df.rename(columns={'index': 'block_number'}, inplace=True)
+    
+    # Add block variables if available
+    block_variables = data.get('block_variables', {})
+    if block_variables:
+        # Add gas limit and base fee to the dataframe
+        for block_num, variables in block_variables.items():
+            mask = df['block_number'] == block_num
+            for var_name, var_value in variables.items():
+                df.loc[mask, var_name] = var_value
+    
+    # Add bot transaction metrics if available
+    bot_transactions = data.get('bot_transactions', {})
+    if bot_transactions:
+        # Add bot metrics to the dataframe
+        for block_num, metrics in bot_transactions.items():
+            mask = df['block_number'] == block_num
+            for metric_name, metric_value in metrics.items():
+                df.loc[mask, metric_name] = metric_value
+                
+    # Add DA metrics if available
+    da_metrics = data.get('da_metrics', {})
+    if da_metrics:
+        # Add DA metrics to the dataframe
+        for block_num, metrics in da_metrics.items():
+            mask = df['block_number'] == block_num
+            for metric_name, metric_value in metrics.items():
+                df.loc[mask, metric_name] = metric_value
+    
+    # Add transaction details if available
+    transaction_details = data.get('transaction_details', {})
+    if transaction_details:
+        # Add transaction details as a list in a new column
+        df['tx_details'] = df['block_number'].map(
+            lambda x: transaction_details.get(x, [])
+        )
+    
+    # Calculate block fullness if gas_limit is available
+    if 'gas_limit' in df.columns and 'total_gas' in df.columns:
+        df['fullness'] = df['total_gas'] / df['gas_limit']
+    
+    return df
+
+def get_comprehensive_dataframe_non_parallel(
     start_block: Optional[int] = None,
     end_block: Optional[int] = None,
     include_spam_metrics: bool = True,
@@ -574,89 +628,8 @@ def get_comprehensive_dataframe(
         include_transaction_details=include_transaction_details
     )
     
-    # Extract components
-    block_stats = data.get('block_stats', {})
-    block_variables = data.get('block_variables', {})
-    bot_transactions = data.get('bot_transactions', {})
-    transaction_details = data.get('transaction_details', {})
-    
-    if not block_stats:
-        logger.warning("No blocks with transaction data found in the specified range.")
-        return pd.DataFrame()
-    
-    # Prepare data for DataFrame
-    rows = []
-    for block_num, stats in block_stats.items():
-        row = {
-            'block_number': block_num,
-            'total_txs': stats['total_txs'],
-            'total_gas': stats['total_gas'],
-            'total_base_fees': stats['total_base_fees'],
-            'total_priority_fees': stats['total_priority_fees'],
-            'total_l1_fees': stats['total_l1_fees'],
-            'total_fees': stats['total_fees']
-        }
-        
-        # Add spam metrics if included
-        if include_spam_metrics and 'spam_txs' in stats:
-            row.update({
-                'spam_txs': stats['spam_txs'],
-                'spam_gas': stats['spam_gas'],
-                'spam_base_fees': stats['spam_base_fees'],
-                'spam_priority_fees': stats['spam_priority_fees'],
-                'spam_l1_fees': stats['spam_l1_fees'],
-                'spam_fees': stats['spam_fees'],
-                'spam_tx_percentage': (stats['spam_txs'] / stats['total_txs'] * 100) if stats['total_txs'] > 0 else 0,
-                'spam_gas_percentage': (stats['spam_gas'] / stats['total_gas'] * 100) if stats['total_gas'] > 0 else 0,
-                'spam_fee_percentage': (stats['spam_fees'] / stats['total_fees'] * 100) if stats['total_fees'] > 0 else 0
-            })
-        
-        # Add bot metrics if included
-        if include_bot_metrics and block_num in bot_transactions:
-            bot_data = bot_transactions[block_num]
-            row.update({
-                'bot_txs': bot_data['bot_tx_count'],
-                'bot_gas': bot_data['bot_gas'],
-                'bot_base_fees': bot_data['bot_base_fees'],
-                'bot_priority_fees': bot_data['bot_priority_fees'],
-                'bot_l1_fees': bot_data['bot_l1_fees'],
-                'bot_fees': bot_data['bot_fees'],
-                'bot_tx_percentage': (bot_data['bot_tx_count'] / stats['total_txs'] * 100) if stats['total_txs'] > 0 else 0,
-                'bot_gas_percentage': (bot_data['bot_gas'] / stats['total_gas'] * 100) if stats['total_gas'] > 0 else 0,
-                'bot_fee_percentage': (bot_data['bot_fees'] / stats['total_fees'] * 100) if stats['total_fees'] > 0 else 0
-            })
-        
-        # Add block variables if included
-        if include_block_variables and block_num in block_variables:
-            vars_data = block_variables[block_num]
-            row.update({
-                'gas_limit': vars_data['gas_limit'],
-                'base_fee_gwei': vars_data['base_fee_gwei'],
-                'fullness': stats['total_gas'] / vars_data['gas_limit'] if vars_data['gas_limit'] > 0 else 0
-            })
-        
-        # Add DA metrics if included
-        if include_da_metrics and 'all_tx_da_size' in stats:
-            row.update({
-                'all_tx_da_size': stats['all_tx_da_size'],
-                'total_individual_da_size': stats['total_individual_da_size'],
-                'collective_impact': stats['collective_impact'],
-                'collective_impact_percentage': (stats['collective_impact'] / stats['all_tx_da_size'] * 100) 
-                    if stats['all_tx_da_size'] > 0 else 0
-            })
-        
-        # Add transaction details if included
-        if include_transaction_details and block_num in transaction_details:
-            row['tx_details'] = transaction_details[block_num]
-        
-        rows.append(row)
-    
-    # Create DataFrame
-    df = pd.DataFrame(rows)
-    
-    # Sort by block number
-    if not df.empty:
-        df = df.sort_values('block_number').reset_index(drop=True)
+    # Convert to DataFrame
+    df = convert_comprehensive_data_to_dataframe(data)
     
     if max_points is not None and len(df) > max_points:
         # Downsample if needed
@@ -670,3 +643,160 @@ def get_comprehensive_dataframe(
                 df = df.iloc[::sample_step].reset_index(drop=True)
     
     return df 
+
+def process_block_chunk(start_block, end_block, include_spam_metrics, include_bot_metrics, 
+                        include_da_metrics, include_block_variables, include_transaction_details=False,
+                        bot_addresses=None):
+    """Process a single chunk of blocks and return the DataFrame for that chunk."""
+    # Get a connection for this worker
+    conn = get_read_connection()
+    try:
+        # Get comprehensive data for this chunk (reusing existing code)
+        chunk_data = get_comprehensive_data(
+            start_block=start_block,
+            end_block=end_block,
+            include_spam_metrics=include_spam_metrics,
+            include_bot_metrics=include_bot_metrics,
+            include_da_metrics=include_da_metrics,
+            include_block_variables=include_block_variables,
+            include_transaction_details=include_transaction_details,
+            bot_addresses=bot_addresses,
+            conn=conn
+        )
+        
+        # Convert to DataFrame (similar to the existing function)
+        chunk_df = convert_comprehensive_data_to_dataframe(chunk_data)
+        return chunk_df
+    finally:
+        release_connection(conn)
+
+def get_comprehensive_dataframe(
+        start_block=None, end_block=None,
+        include_spam_metrics=True, include_bot_metrics=True,
+        include_da_metrics=False, include_block_variables=True,
+        include_transaction_details=False, bot_addresses=None,
+        max_points=1000, num_workers=10, show_progress=True, chunk_size=100):
+    """
+    Get a comprehensive DataFrame with all metrics using parallel processing.
+    
+    This is a parallel version of get_comprehensive_dataframe that processes blocks
+    in chunks across multiple threads for faster loading of large block ranges.
+    
+    Args:
+        start_block: Optional starting block number
+        end_block: Optional ending block number
+        include_spam_metrics: Whether to include spam-related metrics
+        include_bot_metrics: Whether to include bot-related metrics
+        include_da_metrics: Whether to include data availability metrics
+        include_block_variables: Whether to include block variables (gas limit, base fee)
+        include_transaction_details: Whether to include detailed transaction data
+        bot_addresses: Optional list of bot addresses to filter by
+        max_points: Maximum number of points to include in the final DataFrame
+        num_workers: Number of parallel workers to use
+        show_progress: Whether to show a progress bar during loading
+        chunk_size: Size of block chunks to process in parallel (auto-calculated if None)
+        
+    Returns:
+        DataFrame containing block data with requested metrics
+    """
+    # Get database connection for initial queries
+    conn = get_read_connection()
+    try:
+        if start_block is None:
+            # Query for first block with data
+            cursor = conn.cursor()
+            cursor.execute("SELECT MIN(block_number) FROM tx_analysis")
+            result = cursor.fetchone()
+            start_block = result[0] if result and result[0] is not None else 0
+            cursor.close()
+        
+        if end_block is None:
+            # Query for last block with data
+            cursor = conn.cursor()
+            cursor.execute("SELECT MAX(block_number) FROM tx_analysis")
+            result = cursor.fetchone()
+            end_block = result[0] if result and result[0] is not None else 0
+            cursor.close()
+        
+        if start_block > end_block:
+            logger.warning(f"Invalid block range: start ({start_block}) > end ({end_block})")
+            return pd.DataFrame()
+            
+        # Calculate optimal chunk size if not provided
+        total_blocks = end_block - start_block + 1
+        if chunk_size is None:
+            # Aim for at least num_workers*2 chunks but not too small
+            chunk_size = max(100, min(5000, total_blocks // (num_workers * 2))) 
+        
+        # Create chunks
+        chunks = []
+        current_start = start_block
+        while current_start <= end_block:
+            current_end = min(current_start + chunk_size - 1, end_block)
+            chunks.append((current_start, current_end))
+            current_start = current_end + 1
+            
+        # Process chunks in parallel
+        import concurrent.futures
+        chunk_dfs = []
+        
+        with concurrent.futures.ThreadPoolExecutor(max_workers=num_workers) as executor:
+            # Create futures
+            futures = [
+                executor.submit(
+                    process_block_chunk,
+                    chunk_start, chunk_end,
+                    include_spam_metrics, include_bot_metrics,
+                    include_da_metrics, include_block_variables,
+                    include_transaction_details, bot_addresses
+                )
+                for chunk_start, chunk_end in chunks
+            ]
+            
+            # Process results with progress bar if requested
+            if show_progress:
+                # Show progress as futures complete
+                for future in tqdm(
+                    concurrent.futures.as_completed(futures),
+                    total=len(futures),
+                    desc="Loading block data",
+                    unit="chunk"
+                ):
+                    try:
+                        chunk_df = future.result()
+                        if not chunk_df.empty:
+                            chunk_dfs.append(chunk_df)
+                    except Exception as e:
+                        logger.error(f"Error processing chunk: {e}")
+            else:
+                # Without progress bar
+                for future in concurrent.futures.as_completed(futures):
+                    try:
+                        chunk_df = future.result()
+                        if not chunk_df.empty:
+                            chunk_dfs.append(chunk_df)
+                    except Exception as e:
+                        logger.error(f"Error processing chunk: {e}")
+        
+        # Combine results
+        if not chunk_dfs:
+            logger.warning("No data found for specified block range.")
+            return pd.DataFrame()
+            
+        combined_df = pd.concat(chunk_dfs, ignore_index=True)
+        
+        # Sort by block number
+        if 'block_number' in combined_df.columns:
+            combined_df = combined_df.sort_values('block_number').reset_index(drop=True)
+            
+        # Apply downsampling if needed
+        if max_points and len(combined_df) > max_points:
+            preserve_columns = []
+            if include_bot_metrics:
+                preserve_columns.extend(['bot_tx_count', 'bot_gas'])
+            combined_df = downsample_dataframe(combined_df, max_points, preserve_columns)
+            
+        return combined_df
+        
+    finally:
+        release_connection(conn) 
