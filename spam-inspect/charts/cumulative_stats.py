@@ -35,19 +35,29 @@ def calculate_cumulative_stats(df: pd.DataFrame) -> pd.DataFrame:
     
     # Sort by block number to ensure proper cumulative calculation
     df = df.sort_values('block_number').reset_index(drop=True)
-    
     # Calculate cumulative sums
     df['cum_total_txs'] = df['total_txs'].cumsum()
-    df['cum_bot_txs'] = df['bot_txs'].cumsum()
+    df['cum_bot_txs'] = df['bot_tx_count'].cumsum()
+
     df['cum_total_gas'] = df['total_gas'].cumsum()
     df['cum_bot_gas'] = df['bot_gas'].cumsum()
+    
     df['cum_total_fees'] = df['total_fees'].cumsum()
     df['cum_bot_fees'] = df['bot_fees'].cumsum()
+    
+    # Calculate data availability cumulative metrics if available
+    if 'all_tx_da_size' in df.columns and 'collective_impact' in df.columns:
+        df['cum_all_tx_da_size'] = df['all_tx_da_size'].cumsum()
+        df['cum_collective_impact'] = df['collective_impact'].cumsum()
     
     # Calculate cumulative percentages
     df['cum_bot_tx_pct'] = (df['cum_bot_txs'] / df['cum_total_txs'] * 100).fillna(0)
     df['cum_bot_gas_pct'] = (df['cum_bot_gas'] / df['cum_total_gas'] * 100).fillna(0)
     df['cum_bot_fee_pct'] = (df['cum_bot_fees'] / df['cum_total_fees'] * 100).fillna(0)
+    
+    # Calculate cumulative DA percentage if data is available
+    if 'cum_all_tx_da_size' in df.columns and 'cum_collective_impact' in df.columns:
+        df['cum_bot_da_pct'] = (df['cum_collective_impact'] / df['cum_all_tx_da_size'] * 100).fillna(0)
     
     return df
 
@@ -70,6 +80,7 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
         last_tx_pct = df['cum_bot_tx_pct'].iloc[-1]
         last_gas_pct = df['cum_bot_gas_pct'].iloc[-1]
         last_fee_pct = df['cum_bot_fee_pct'].iloc[-1]
+        last_da_pct = df['cum_bot_da_pct'].iloc[-1] if 'cum_bot_da_pct' in df.columns else None
         
         # Create figure using the utility function with adjusted figsize
         fig, ax = create_figure(figsize=(10, 6))  # Reduced height to minimize whitespace
@@ -82,8 +93,16 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
         ax.plot(df['block_number'], df['cum_bot_fee_pct'], 
                 label='Bot Fee %', color=COLORS['fees'], linewidth=2.5)
         
+        # Add DA percentage line if available
+        if 'cum_bot_da_pct' in df.columns:
+            ax.plot(df['block_number'], df['cum_bot_da_pct'], 
+                   label='Bot DA %', color=COLORS['da'], linewidth=2.5)
+        
         # Set y-axis to start from 0 and add some padding at the top
-        max_pct = max(df['cum_bot_tx_pct'].max(), df['cum_bot_gas_pct'].max(), df['cum_bot_fee_pct'].max())
+        max_columns = ['cum_bot_tx_pct', 'cum_bot_gas_pct', 'cum_bot_fee_pct']
+        if 'cum_bot_da_pct' in df.columns:
+            max_columns.append('cum_bot_da_pct')
+        max_pct = max(df[max_columns].max())
         ax.set_ylim(0, max_pct * 1.1)  # Add 10% padding at the top
         
         # Adjust x-axis to reduce whitespace on the left
@@ -138,6 +157,19 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
             fontweight='bold'
         )
         
+        # Add DA percentage annotation if available
+        if last_da_pct is not None:
+            ax.text(
+                df['block_number'].iloc[-1] + (max_block - min_block) * 0.01,
+                last_da_pct,
+                f'{last_da_pct:.2f}%',
+                color=COLORS['da'],
+                fontsize=10,
+                va='center',
+                ha='left',
+                fontweight='bold'
+            )
+        
         # Add block range info using the utility function
         add_block_range_info(fig, min_block, max_block)
         
@@ -147,6 +179,11 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
             f"Total gas: {df['cum_total_gas'].iloc[-1]:,} | "
             f"Total fees: {df['cum_total_fees'].iloc[-1]:.6f} ETH"
         )
+        
+        # Add DA info to summary if available
+        if 'cum_all_tx_da_size' in df.columns:
+            summary_text += f" | Total DA: {df['cum_all_tx_da_size'].iloc[-1]:,} bytes"
+            
         add_axes_annotation(
             ax=ax,
             text=summary_text,
@@ -169,6 +206,8 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
         logger.info(f"Cumulative Bot Transaction %: {last_tx_pct:.2f}%")
         logger.info(f"Cumulative Bot Gas %: {last_gas_pct:.2f}%")
         logger.info(f"Cumulative Bot Fee %: {last_fee_pct:.2f}%")
+        if last_da_pct is not None:
+            logger.info(f"Cumulative Bot DA %: {last_da_pct:.2f}%")
     except Exception as e:
         logger.error(f"Error creating cumulative stats plot: {str(e)}")
         import traceback
@@ -194,7 +233,7 @@ def analyze_cumulative_stats(start_block: int = None, end_block: int = None,
         end_block=end_block,
         include_spam_metrics=False,
         include_bot_metrics=True,
-        include_da_metrics=False,
+        include_da_metrics=True,  # Include DA metrics
         include_block_variables=False,
         max_points=max_points
     )
