@@ -62,7 +62,7 @@ def plot_spam_resource_impact(block_stats: pd.DataFrame, output_path: str = 'da_
         ax.plot(block_stats_with_ma.index, block_stats_with_ma['ma_spam_fee_percentage'], 
                 label='Fees Paid %', color=COLORS['fees'], linewidth=2.5)
         ax.plot(block_stats_with_ma.index, block_stats_with_ma['ma_collective_impact_percentage'], 
-                label='Collective DA %', color=COLORS['primary_blue'], linewidth=2.5)
+                label='DA %', color=COLORS['primary_blue'], linewidth=2.5)
         
         # Add a light fill below each line for better visibility
         ax.fill_between(block_stats_with_ma.index, 0, block_stats_with_ma['ma_spam_gas_percentage'], 

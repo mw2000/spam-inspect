@@ -294,7 +294,6 @@ def get_da_metrics(conn, block_numbers: List[int]) -> Dict[int, Dict]:
         SELECT 
             block_number,
             all_tx_da_size,
-            total_individual_da_size,
             collective_impact
         FROM block_da
         WHERE block_number IN ({placeholders})
@@ -308,8 +307,7 @@ def get_da_metrics(conn, block_numbers: List[int]) -> Dict[int, Dict]:
         block_num = row[0]
         da_metrics[block_num] = {
             'all_tx_da_size': row[1],
-            'total_individual_da_size': row[2],
-            'collective_impact': row[3]
+            'collective_impact': row[2]
         }
     
     return da_metrics
