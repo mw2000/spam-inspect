@@ -10,5 +10,11 @@
         "rpc-quiknode-fallback"
     ],
     "output_file": "tx_stats.csv",
-    "backfill_db": "block_cache.db"
+    "pg_host": "localhost",
+    "pg_port": 5432,
+    "pg_database": "spam_inspect_db",
+    "pg_user": "postgres",
+    "pg_password": "password",
+    "pg_min_connections": 1,
+    "pg_max_connections": 100 
   }

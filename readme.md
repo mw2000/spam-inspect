@@ -16,12 +16,19 @@ git clone https://github.com/flashbots/spam-inspect.git
 cd spam-inspect
 
 # Create a virtual environment
-python -m venv venv
+python3 -m venv venv
 source venv/bin/activate  # On Windows: venv\Scripts\activate
 
 # Install dependencies
 pip install -r requirements.txt
 ```
+
+## Setup DB
+spam-inspect uses a local postgres db to cache block data. You can setup the db with the following command:
+```bash
+python3 scripts/setup_db.py --host localhost --port 5432 --admin-user postgres --admin-password <your_password> --db-name block_cache --app-user spam_inspect --app-password <your_password>
+```
+Take note of your parameters for the next step.
 
 ## Configuration
 
@@ -34,12 +41,11 @@ Use the `config_example.json` file as a template to create a `config.json` file 
         "YOUR_RPC_ENDPOINT_1",
         "YOUR_RPC_ENDPOINT_2"
     ],
-    "output_file": "transaction_data.csv",
-    "backfill_db": "block_cache.db"
+    ...
 }
 ```
 
-Replace `YOUR_RPC_ENDPOINT_1` and `YOUR_RPC_ENDPOINT_2` with your preferred RPC endpoints.
+Replace `YOUR_RPC_ENDPOINT_1` and `YOUR_RPC_ENDPOINT_2` with your preferred RPC endpoints, and your postgres parameters with the ones you used in the previous step.
 
 I found it useful to have a non-prod rpc handy for usage while my production RPC was being used for backfilling, which is why there is a distinct `non_prod` section.
 
@@ -65,10 +71,9 @@ python run.py backfill <start_block> <end_block>
 
 # Generate stats and charts
 python run.py stats <start_block> <end_block> [-w rolling_average_window] [-f output_file_name] 
-
-# Analyze a single transaction
-python run.py tx <tx_hash>
 ```
+
+My workflow is to open one tmux window on a baremetal server and run `python run.py backfill <start_block> <end_block>` to backfill a range of blocks. Then, I open another tmux window and run `python run.py batch <start_block> <end_block>` to process them.
 
 ### Command Options
 

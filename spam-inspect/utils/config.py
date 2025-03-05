@@ -7,7 +7,6 @@ class Config(TypedDict):
     non_prod_rpc: str
     rpc_urls: List[str]
     output_file: str
-    backfill_db: str
     # PostgreSQL connection details
     pg_host: str
     pg_port: int
