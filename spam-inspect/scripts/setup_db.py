@@ -115,6 +115,15 @@ def setup_postgres_db(host, port, admin_user, admin_password,
                 FOREIGN KEY (block_number) REFERENCES block_data(block_number)
             )
         """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS block_da (
+                block_number BIGINT PRIMARY KEY,
+                da_size BIGINT,
+                collective_impact BIGINT,
+                FOREIGN KEY (block_number) REFERENCES block_data(block_number)
+            )
+        """)
         
         # Create indexes
         logger.info("Creating indexes...")
