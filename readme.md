@@ -24,7 +24,17 @@ pip install -r requirements.txt
 ```
 
 ## Setup DB
-spam-inspect uses a local postgres db to cache block data. You can setup the db with the following command:
+spam-inspect uses a local postgres db to cache block data. Make sure you have postgres installed and running. On a Mac, you can install postgres with homebrew:
+```bash
+brew install postgresql
+```
+
+And run the following command:
+```bash
+brew services start postgresql
+```
+
+Then, you can setup the spam-inspect db. Note that "admin-user" refers to the postgres db admin user, and "app-user" are the credentials you'll add to `config.json`. You can setup the db with the following command:
 ```bash
 python3 scripts/setup_db.py --host localhost --port 5432 --admin-user postgres --admin-password <your_password> --db-name block_cache --app-user spam_inspect --app-password <your_password>
 ```
@@ -69,11 +79,9 @@ python run.py ranges
 # Backfill block data into database
 python run.py backfill <start_block> <end_block>
 
-# Generate stats and charts
-python run.py stats <start_block> <end_block> [-w rolling_average_window] [-f output_file_name] 
 ```
 
-My workflow is to open one tmux window on a baremetal server and run `python run.py backfill <start_block> <end_block>` to backfill a range of blocks. Then, I open another tmux window and run `python run.py batch <start_block> <end_block>` to process them.
+My workflow is to open one tmux window on a baremetal server and run `python run.py backfill <start_block> <end_block>` to backfill a range of blocks. Then, I open another tmux window and run `python run.py batch <start_block> <end_block>` to process them. These are the main commands I use for mass analysis, but I like to run `python run.py block <block_number>` to analyze single blocks as well.
 
 ### Command Options
 
@@ -81,6 +89,14 @@ My workflow is to open one tmux window on a baremetal server and run `python run
 - `-s, --save`: Save bot transactions to CSV
 - `-w, --window`: Moving average window size for statistics
 - `-f, --file`: Path to transaction data CSV file
+
+## Charts
+
+`spam-inspect` includes scripts for generating charts of the data after the database has been backfilled. You can find them in `spam-inspect/charts/`. They have common cli arguments, so you can run many charts easily with the same parameters.
+
+```bash
+python run.py charts <start_block> <end_block> 
+```
 
 ## Bot Identification
 
