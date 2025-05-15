@@ -190,3 +190,4 @@ __pycache__/
 *$py.class
 *.csv
 *.log
+*.png
