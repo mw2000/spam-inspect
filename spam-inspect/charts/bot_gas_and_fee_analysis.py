@@ -137,7 +137,7 @@ def main():
         end_block=args_dict['end'],
         window=args_dict.get('window', 50),
         output_path=args_dict['output'],
-        max_points=args_dict.get('max_points', 1000)
+        max_points=args_dict.get('max_points', None)
     )
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 import os
 import matplotlib.pyplot as plt
 import numpy as np
@@ -61,13 +62,14 @@ def calculate_cumulative_stats(df: pd.DataFrame) -> pd.DataFrame:
     
     return df
 
-def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
+def plot_cumulative_stats(df: pd.DataFrame, output_path: str, include_da: bool = True):
     """
     Create a visualization of cumulative bot statistics.
     
     Args:
         df: DataFrame containing cumulative statistics
         output_path: Path to save the output visualization
+        include_da: Whether to include data availability metrics
     """
     logger.info("Creating cumulative statistics plot...")
     
@@ -80,7 +82,7 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
         last_tx_pct = df['cum_bot_tx_pct'].iloc[-1]
         last_gas_pct = df['cum_bot_gas_pct'].iloc[-1]
         last_fee_pct = df['cum_bot_fee_pct'].iloc[-1]
-        last_da_pct = df['cum_bot_da_pct'].iloc[-1] if 'cum_bot_da_pct' in df.columns else None
+        last_da_pct = df['cum_bot_da_pct'].iloc[-1] if include_da and 'cum_bot_da_pct' in df.columns else None
         
         # Create figure using the utility function with adjusted figsize
         fig, ax = create_figure(figsize=(10, 6))  # Reduced height to minimize whitespace
@@ -94,13 +96,13 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
                 label='Bot Fee %', color=COLORS['fees'], linewidth=2.5)
         
         # Add DA percentage line if available
-        if 'cum_bot_da_pct' in df.columns:
+        if include_da and 'cum_bot_da_pct' in df.columns:
             ax.plot(df['block_number'], df['cum_bot_da_pct'], 
                    label='Bot DA %', color=COLORS['da'], linewidth=2.5)
         
         # Set y-axis to start from 0 and add some padding at the top
         max_columns = ['cum_bot_tx_pct', 'cum_bot_gas_pct', 'cum_bot_fee_pct']
-        if 'cum_bot_da_pct' in df.columns:
+        if include_da and 'cum_bot_da_pct' in df.columns:
             max_columns.append('cum_bot_da_pct')
         max_pct = max(df[max_columns].max())
         ax.set_ylim(0, max_pct * 1.1)  # Add 10% padding at the top
@@ -117,7 +119,9 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
         
         # Create a more descriptive title with block range
         title = f'Cumulative Bot Statistics (Blocks {min_block:,} - {max_block:,})'
-        ax.set_title(title, fontsize=14, fontweight='bold', pad=10)  # Reduced padding
+        if not include_da:
+            title = f'Cumulative Bot Statistics (No DA, Blocks {min_block:,} - {max_block:,})'
+        ax.set_title(title, fontsize=14, fontweight='bold', pad=10)
         
         # Add legend with better formatting
         ax.legend(loc='upper left', fontsize=10, framealpha=0.9, edgecolor='gray')
@@ -173,27 +177,6 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
         # Add block range info using the utility function
         add_block_range_info(fig, min_block, max_block)
         
-        # Add summary statistics as an annotation with improved formatting
-        summary_text = (
-            f"Total transactions: {df['cum_total_txs'].iloc[-1]:,} | "
-            f"Total gas: {df['cum_total_gas'].iloc[-1]:,} | "
-            f"Total fees: {df['cum_total_fees'].iloc[-1]:.6f} ETH"
-        )
-        
-        # Add DA info to summary if available
-        if 'cum_all_tx_da_size' in df.columns:
-            summary_text += f" | Total DA: {df['cum_all_tx_da_size'].iloc[-1]:,} bytes"
-            
-        add_axes_annotation(
-            ax=ax,
-            text=summary_text,
-            position=(0.5, 0.02),
-            fontsize=10,
-            ha='center',
-            va='bottom',
-            bbox_props=dict(boxstyle="round,pad=0.4", fc="white", ec="gray", alpha=0.9)
-        )
-        
         # Adjust layout to minimize whitespace
         plt.subplots_adjust(top=0.9, bottom=0.15, left=0.1, right=0.95)
         
@@ -214,7 +197,8 @@ def plot_cumulative_stats(df: pd.DataFrame, output_path: str):
         traceback.print_exc()
 
 def analyze_cumulative_stats(start_block: int = None, end_block: int = None, 
-                            output_path: str = None, max_points: int = 1000):
+                            output_path: str = None, max_points: int = 1000,
+                            include_da: bool = True):
     """
     Analyze transaction statistics and generate cumulative visualizations.
     
@@ -223,17 +207,19 @@ def analyze_cumulative_stats(start_block: int = None, end_block: int = None,
         end_block: Ending block number
         output_path: Path to save the output visualization
         max_points: Maximum number of data points to include
+        include_da: Whether to include data availability metrics
     """
     # Load data using the comprehensive data loader
     logger.info(f"Analyzing blocks from {start_block or 'start'} to {end_block or 'end'}...")
     logger.info(f"Output will be saved to: {output_path}")
+    logger.info(f"Including DA metrics: {include_da}")
     
     df = get_comprehensive_dataframe(
         start_block=start_block,
         end_block=end_block,
         include_spam_metrics=False,
         include_bot_metrics=True,
-        include_da_metrics=True,  # Include DA metrics
+        include_da_metrics=include_da,  # Only include DA metrics if requested
         include_block_variables=False,
         max_points=max_points
     )
@@ -246,21 +232,35 @@ def analyze_cumulative_stats(start_block: int = None, end_block: int = None,
     df_cumulative = calculate_cumulative_stats(df)
     
     # Plot cumulative statistics
-    plot_cumulative_stats(df_cumulative, output_path)
+    plot_cumulative_stats(df_cumulative, output_path, include_da=include_da)
 
 def main():
     # Set up argument parser
     parser = setup_common_args('Analyze cumulative transaction statistics.')
     
+    # Add DA toggle flag
+    parser.add_argument('--no-da', action='store_true',
+                       help='Exclude data availability metrics from charts')
+    
     # Parse arguments
     args_dict = parse_args(parser, 'cumulative_stats.png')
+    
+    # Get the value of the no-da flag
+    include_da = not args_dict.get('no_da', False)
+    
+    # Generate output path, appending "_no_da" if the flag is on
+    output_path = args_dict['output']
+    if not include_da:
+        base_name, extension = os.path.splitext(output_path)
+        output_path = f"{base_name}_no_da{extension}"
     
     # Run analysis
     analyze_cumulative_stats(
         start_block=args_dict['start'],
         end_block=args_dict['end'],
-        output_path=args_dict['output'],
-        max_points=args_dict.get('max_points', 1000)
+        output_path=output_path,
+        max_points=args_dict.get('max_points', 1000),
+        include_da=include_da
     )
 
 if __name__ == "__main__":
