@@ -19,9 +19,6 @@ class TransactionClassifier:
             "0xd0c93a7c": "tickSpacing",
             "0x0dfe1681": "token0",
             "0xd21220a7": "token1",
-            "0x0000399c": "knownBot0399c",
-            "0x00003a9c": "knownBot03a9c",
-            "0x0000032e": "knownBot0032e",
             "0x5339c296": "tickBitmap",
         }
         self.known_not_bot_selectors = {
