@@ -7,7 +7,6 @@ import time
 import multiprocessing
 import os
 from analyzer.block_analyzer import BlockAnalyzer
-from stats.charts import analyze_stats
 from utils.config import get_config, get_rpc_urls, get_w3
 from utils.data_handler import init_db, find_block_data, fetch_and_store_block_data
 from utils.logger import setup_logger
@@ -156,17 +155,6 @@ def main():
     batch_parser.add_argument('end_block', type=int, help='End block number')
     batch_parser.add_argument('-s', '--save', action='store_true', help='Save bot transactions to database', default=True)
     
-    # Stats parser
-    stats_parser = subparsers.add_parser('stats', help='Analyze and visualize transaction statistics for processed blocks')
-    stats_parser.add_argument('start_block', type=int, help='Start block number for analysis')
-    stats_parser.add_argument('end_block', type=int, help='End block number for analysis')
-    stats_parser.add_argument('-w', '--window', type=int, help='Moving average window size (auto-calculated if not specified)')
-    stats_parser.add_argument('-o', '--output', type=str, default='block_stats.png', 
-                            help='Path to output chart image file')
-    stats_parser.add_argument('-d', '--daily', action='store_true', help='Generate daily statistics')
-    stats_parser.add_argument('-m', '--mapping_csv', type=str, help='Path to block date mapping CSV file')
-    stats_parser.add_argument('-od', '--output_dir', type=str, help='Output directory for daily statistics')
-    
     # Ranges parser
     subparsers.add_parser('ranges', help='Show available block ranges in the database')
     
@@ -208,24 +196,6 @@ def main():
             logger.error("Error: start_block must be less than or equal to end_block")
             return
         process_block_batch(args.start_block, args.end_block, config, args.save)
-    elif args.command == 'stats':
-        if args.start_block > args.end_block:
-            logger.error("Error: start_block must be less than or equal to end_block")
-            return
-        
-        # Set default values for optional parameters
-        output_dir = args.output_dir if args.output_dir is not None else 'daily_stats'
-        mapping_csv = args.mapping_csv if args.mapping_csv is not None else 'block_date_mapping.csv'
-        
-        analyze_stats(
-            window=args.window,
-            start_block=args.start_block, 
-            end_block=args.end_block,
-            output_path=args.output,
-            daily=args.daily,
-            mapping_csv=mapping_csv,
-            output_dir=output_dir
-        )
     elif args.command == 'ranges':
         from utils.block_ranges import print_block_ranges
         print_block_ranges()
