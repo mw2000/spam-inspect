@@ -56,6 +56,37 @@ def build_block_range_condition(start_block: Optional[int], end_block: Optional[
     
     return where_clause, params
 
+def build_address_filter_condition(where_clause: str, bot_addresses: Optional[List[str]]) -> Tuple[str, List[str]]:
+    """
+    Build a WHERE clause for filtering by bot addresses.
+    
+    Args:
+        where_clause: Existing WHERE clause (can be empty)
+        bot_addresses: List of bot addresses to filter by
+        
+    Returns:
+        Tuple of (updated where clause, list of address parameters)
+    """
+    address_params = []
+    
+    if bot_addresses and len(bot_addresses) > 0:
+        # Normalize addresses to lowercase
+        normalized_addresses = [addr.lower() if isinstance(addr, str) else addr for addr in bot_addresses]
+        
+        # Build the address filter condition
+        if where_clause:
+            # Add to existing WHERE clause
+            address_condition = " AND to_address IN (" + ",".join(["%s"] * len(normalized_addresses)) + ")"
+            where_clause += address_condition
+        else:
+            # Create new WHERE clause
+            address_condition = "WHERE to_address IN (" + ",".join(["%s"] * len(normalized_addresses)) + ")"
+            where_clause = address_condition
+        
+        address_params.extend(normalized_addresses)
+    
+    return where_clause, address_params
+
 def get_block_variables(block_numbers: List[int], conn=None) -> Dict[int, Dict[str, Union[int, float]]]:
     """
     Get gas limits and base fees for specified blocks in a single query.
@@ -217,11 +248,8 @@ def get_transaction_details_by_block(
     
     # Add bot address filter if provided
     if bot_addresses:
-        if where_clause:
-            where_clause += " AND to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-        else:
-            where_clause = "WHERE to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-        params.extend(bot_addresses)
+        where_clause, address_params = build_address_filter_condition(where_clause, bot_addresses)
+        params.extend(address_params)
     
     # Query for transaction details
     query = f"""
@@ -335,11 +363,8 @@ def get_bot_transaction_metrics(
     
     # Add bot address filter if provided
     if bot_addresses:
-        if where_clause:
-            where_clause += " AND to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-        else:
-            where_clause = "WHERE to_address IN (%s)" % ','.join(['%s'] * len(bot_addresses))
-        params.extend(bot_addresses)
+        where_clause, address_params = build_address_filter_condition(where_clause, bot_addresses)
+        params.extend(address_params)
     
     # Query for bot transactions
     query = f"""
@@ -597,6 +622,7 @@ def get_comprehensive_dataframe_non_parallel(
     include_da_metrics: bool = False,
     include_block_variables: bool = True,
     include_transaction_details: bool = False,
+    bot_addresses: Optional[List[str]] = None,
     max_points: Optional[int] = 1000
 ) -> pd.DataFrame:
     """
@@ -610,6 +636,7 @@ def get_comprehensive_dataframe_non_parallel(
         include_da_metrics: Whether to include data availability metrics
         include_block_variables: Whether to include block variables (gas limit, base fee)
         include_transaction_details: Whether to include detailed transaction data
+        bot_addresses: Optional list of bot addresses to filter by
         max_points: Maximum number of points to include (for downsampling)
         
     Returns:
@@ -623,7 +650,8 @@ def get_comprehensive_dataframe_non_parallel(
         include_bot_metrics=include_bot_metrics,
         include_da_metrics=include_da_metrics,
         include_block_variables=include_block_variables,
-        include_transaction_details=include_transaction_details
+        include_transaction_details=include_transaction_details,
+        bot_addresses=bot_addresses
     )
     
     # Convert to DataFrame
@@ -640,7 +668,7 @@ def get_comprehensive_dataframe_non_parallel(
                 sample_step = len(df) // max_points
                 df = df.iloc[::sample_step].reset_index(drop=True)
     
-    return df 
+    return df
 
 def process_block_chunk(start_block, end_block, include_spam_metrics, include_bot_metrics, 
                         include_da_metrics, include_block_variables, include_transaction_details=False,

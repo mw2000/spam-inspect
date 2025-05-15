@@ -21,11 +21,11 @@ COLORS = {
     'bot': '#ff7f0e',      # Orange for bot-related metrics
     'spam': '#d62728',     # Red for spam-related metrics
     'normal': '#1f77b4',   # Blue for normal transaction metrics
-    'fullness': '#2ca02c', # Green for block fullness
     'fees': '#9467bd',     # Purple for fee-related metrics
-    'gas': '#8c564b',      # Brown for gas-related metrics
+    'gas': '#da2b4c',      # Light red for gas-related metrics
     'base_fee': '#e377c2', # Pink for base fee
-    'da': '#17becf', # Cyan blue for DA size
+    'da': '#17becf',       # Cyan blue for DA size
+    'fullness': '#2ca02c', # Green for block fullness
     
     # Highlight and reference colors
     'reference_line': '#d62728',  # Red for reference lines
@@ -348,8 +348,16 @@ def save_figure(fig: plt.Figure, output_path: str, dpi: int = 300):
         dpi: Resolution in dots per inch
     """
     try:
-        # First try with tight_layout and bbox_inches='tight'
-        plt.tight_layout()
+        # Skip tight_layout if it's already been applied via subplots_adjust
+        if not fig.get_tight_layout():
+            try:
+                plt.tight_layout()
+            except ValueError as e:
+                print(f"Warning: Could not apply tight layout: {str(e)}")
+                # Continue without tight layout
+                pass
+        
+        # Save with bbox_inches='tight' to ensure everything fits
         fig.savefig(output_path, dpi=dpi, bbox_inches='tight')
     except ValueError as e:
         # If we get a "too large" error, try with more conservative settings
