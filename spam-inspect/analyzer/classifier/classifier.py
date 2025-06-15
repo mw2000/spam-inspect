@@ -28,16 +28,6 @@ class TransactionClassifier:
             "0x42842e0e": "safeTransferFrom",
             "0xb88d4fde": "safeTransferFrom",
         }
-        self.other_selectors = {
-            "0x70a08231": "balanceOf",
-            "0x095ea7b3": "approve",
-            "0x150b7a02": "onERC721Received",
-            "0x6352211e": "ownerOf",
-            "0xb6b55f25": "deposit",
-            "0x": "creation",
-            "0x1703e5f9": "isAlive"
-            
-        }
         self.threshold = threshold
 
     def _count_selectors(self, traces: List[Trace]) -> Tuple[Dict[str, int], bool]:

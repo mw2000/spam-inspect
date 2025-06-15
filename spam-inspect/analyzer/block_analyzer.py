@@ -3,7 +3,7 @@ from analyzer.classifier.classifier import ClassificationResult, TransactionClas
 from typing import List, Optional
 from utils.config import Config
 from utils.data_handler import find_or_fetch_block, store_tx_analysis, init_db
-from utils.types import CallInfo, Trace, TraceType, Receipt, TransactionFees, AnalysisResult
+from utils.types import Trace, TraceType, Receipt, TransactionFees, AnalysisResult
 from utils.logger import setup_logger
 from utils.connection_factory import get_read_connection, get_write_connection
 logger = setup_logger('block_analyzer')
@@ -174,7 +174,6 @@ class BlockAnalyzer:
             from_address=classification_result.from_address,
             to_address=classification_result.to_address,
             fee_details=fee_details,
-            unknown_calls=self._get_unknown_calls(traces),
             selector_counts=classification_result.counts,
         )
     
@@ -193,82 +192,6 @@ class BlockAnalyzer:
             raise ValueError(f"Receipt not found for transaction {tx_hash}")
         return receipt
     
-    def _get_unknown_calls(self, traces: List[Trace]) -> List[CallInfo]:
-        """
-        Extracts unknown function calls from transaction traces.
-        
-        Args:
-            traces: List of traces to analyze
-            classifier: TransactionClassifier instance containing known selectors
-        
-        Returns:
-            List of CallInfo objects containing unknown call information
-        """
-        unknown_calls = []
-        for trace in traces:
-            call_info = self._process_trace(trace)
-            if call_info and self._is_unknown_selector(call_info.selector):
-                if not self._is_duplicate_call(call_info, unknown_calls):
-                    unknown_calls.append(call_info)
-        return unknown_calls
-            
-    def _process_trace(self, trace: Trace) -> Optional[CallInfo]:
-        """
-        Process a trace and return a list of unknown call information.
-
-        Args:
-            trace: Trace object to process
-
-        Returns:
-            List of CallInfo objects containing unknown call information
-        """
-        try:
-            if not (trace.type == TraceType.call and
-                    'input' in trace.action and 
-                    'to' in trace.action):
-                return None
-            input_data = trace.action['input'].lower()
-            if len(input_data) < 10:
-                return None
-            
-            return CallInfo(
-                selector=input_data[0:10],
-                to=trace.action['to'],
-                from_=trace.action['from']
-            )
-                    
-        except Exception as e:
-            logger.error(f"Error processing trace: {str(e)}")
-            return None
-    
-    def _is_unknown_selector(self, selector: str) -> bool:
-        """
-        Check if the selector is an unknown function selector.
-
-        Returns:
-            Boolean: True if the selector is an unknown function selector, False otherwise.
-        """
-        return (selector not in self.classifier.function_selectors and 
-            selector not in self.classifier.other_selectors)
-    
-    def _is_duplicate_call(self, call_info: CallInfo, unknown_calls: List[CallInfo]) -> bool:
-        """
-        Check if the call is a duplicate of any existing unknown call.
-
-        Args:
-            call_info: CallInfo object to check
-            unknown_calls: List of existing unknown calls
-
-        Returns:
-            Boolean: True if the call is a duplicate, False otherwise.
-        """
-        return any(
-            c.selector == call_info.selector and 
-                c.to == call_info.to and 
-                c.from_ == call_info.from_ 
-                for c in unknown_calls
-        )
-
     def _get_tx_fee(self, tx_hash: str, gas_used: int) -> TransactionFees:
         """
         Calculate the transaction fee including both L1 and L2 components.

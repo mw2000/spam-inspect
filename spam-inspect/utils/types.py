@@ -170,7 +170,6 @@ class AnalysisResult:
     from_address: str
     to_address: str
     fee_details: TransactionFees
-    unknown_calls: Optional[List[str]]
     selector_counts: Optional[Dict[str, int]]
 
     @property
@@ -190,8 +189,3 @@ class AnalysisResult:
             'from': self.from_address,
             'to': self.to_address
         }
-
-class CallInfo(CamelModel):
-    selector: str
-    to: str
-    from_: str
