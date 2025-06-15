@@ -90,6 +90,16 @@ My workflow is to open one tmux window on a baremetal server and run `python run
 - `-w, --window`: Moving average window size for statistics
 - `-f, --file`: Path to transaction data CSV file
 
+## Testing
+
+This project uses `pytest` for testing. To run the test suite, ensure you have installed the dependencies from `requirements.txt` and then run the following command from the project's root directory:
+
+```bash
+pytest spam-inspect/tests/
+```
+
+This will automatically discover and run all tests.
+
 ## Charts
 
 `spam-inspect` includes scripts for generating charts of the data after the database has been backfilled. You can find them in `spam-inspect/charts/`. They have common cli arguments, so you can run many charts easily with the same parameters.
