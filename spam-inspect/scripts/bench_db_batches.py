@@ -98,15 +98,23 @@ def fetch_block_data(block_num: int, rpc_url: str, session: Session = None) -> T
     result = receipt_response.get("result", [])
     receipts = [Receipt(**receipt) for receipt in result]
     
-    # Fetch traces
+    # Fetch traces via debug_traceBlockByNumber with callTracer
+    from utils.rpc import _flatten_debug_call_trace
     traces_response = make_rpc_call(
         session,
         rpc_url,
-        'trace_block',
-        [hex(block_num)]
+        'debug_traceBlockByNumber',
+        [hex(block_num), {"tracer": "callTracer"}]
     )
-    result = traces_response.get("result", [])
-    traces = [Trace(**trace) for trace in result]
+    raw_result = traces_response.get("result", [])
+    all_trace_dicts = []
+    for tx_pos, tx_trace in enumerate(raw_result):
+        tx_hash = tx_trace.get("txHash", "")
+        call_tree = tx_trace.get("result", {})
+        all_trace_dicts.extend(
+            _flatten_debug_call_trace(call_tree, tx_hash, block_num, tx_pos)
+        )
+    traces = [Trace(**t) for t in all_trace_dicts]
     
     return traces, receipts, block
 

@@ -224,7 +224,7 @@ class BlockAnalyzer:
         # TODO: Remove this once we're confident in the types. Blob txs?
         self._alert_on_unexpected_tx_type(tx_type, tx)
 
-        if tx_type == 2:
+        if tx_type >= 2:
             return self._create_eip1559_tx_fees(tx, gas_price, gas_used, l1_fee)
         else: 
             return self._create_legacy_tx_fees(tx, gas_price, gas_used, l1_fee)
@@ -361,7 +361,7 @@ class BlockAnalyzer:
             tx_type: Integer representing the transaction type
             tx: Dictionary containing the transaction data
         """
-        if tx_type not in [0, 1, 2, 126]:
+        if tx_type not in [0, 1, 2, 3, 4, 126]:
             logger.warning(f"\n⚠️ UNUSUAL TRANSACTION TYPE DETECTED ⚠️")
             logger.warning(f"Type: {tx_type}")
             logger.warning(f"Raw tx data: {tx}")

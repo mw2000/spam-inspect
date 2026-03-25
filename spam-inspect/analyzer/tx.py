@@ -1,30 +1,12 @@
 #!/usr/bin/env python3
 import json
-import requests
 import argparse
 from web3 import Web3
 from typing import List
 from utils.types import Trace
 from utils.config import load_config
+from utils.rpc import get_transaction_trace
 from analyzer.classifier.classifier import TransactionClassifier
-
-def get_transaction_trace(tx_hash: str, rpc_url: str) -> List[Trace]:
-    """
-    Get the trace for a single transaction.
-    Returns a list of Trace objects representing the transaction trace.
-    """
-    trace_request = {
-        "jsonrpc": "2.0",
-        "method": "trace_transaction",
-        "params": [tx_hash],
-        "id": 1
-    }
-    
-    headers = {'Content-Type': 'application/json'}
-    response = requests.post(rpc_url, headers=headers, data=json.dumps(trace_request))
-    response.raise_for_status()
-    result = response.json().get("result", [])
-    return [Trace(**trace) for trace in result]
 
 def analyze_transaction(tx_hash: str, rpc_url: str) -> None:
     """
